@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+work/
+final_output/
+rendered/
+collected_parts/
+dl/
+*.wav
+*.mp4
+.env
