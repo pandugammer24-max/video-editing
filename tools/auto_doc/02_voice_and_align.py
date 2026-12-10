@@ -1,0 +1,344 @@
+"""Generate realistic voiceover via Kokoro ONNX, tighten dead air,
+master loudness to ~-14 LUFS, and align word timestamps with faster-whisper.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import urllib.request
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+
+MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
+VOICES_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
+
+
+def ensure_kokoro_models(cache_dir: Path) -> tuple[Path, Path]:
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    m_path = cache_dir / "kokoro-v1.0.onnx"
+    v_path = cache_dir / "voices-v1.0.bin"
+    if not m_path.exists():
+        print(f"[tts] Downloading kokoro-v1.0.onnx -> {m_path}")
+        urllib.request.urlretrieve(MODEL_URL, m_path)
+    if not v_path.exists():
+        print(f"[tts] Downloading voices-v1.0.bin -> {v_path}")
+        urllib.request.urlretrieve(VOICES_URL, v_path)
+    return m_path, v_path
+
+
+def voice_lang(voice: str) -> str:
+    return "en-gb" if voice.startswith(("b", "bm_", "bf_")) else "en-us"
+
+
+def synthesize_paragraphs(chapters: list[dict], voice: str, speed: float, audio_dir: Path, cache_dir: Path) -> tuple[Path, list[dict]]:
+    from kokoro_onnx import Kokoro
+
+    m_path, v_path = ensure_kokoro_models(cache_dir)
+    kokoro = Kokoro(str(m_path), str(v_path))
+    lang = voice_lang(voice)
+
+    sr = 24000
+    para_gap = np.zeros(int(sr * 0.28), dtype=np.float32)
+    chap_gap = np.zeros(int(sr * 0.55), dtype=np.float32)
+
+    chunks = []
+    chap_meta = []
+    cursor_raw = 0.0
+
+    for c_idx, ch in enumerate(chapters):
+        ch_start_raw = cursor_raw
+        para_indices = []
+        for p_text in ch["paragraphs"]:
+            samples, out_sr = kokoro.create(p_text, voice=voice, speed=speed, lang=lang)
+            if out_sr != sr:
+                raise RuntimeError(f"Unexpected sample rate {out_sr}")
+            chunks.append(samples.astype(np.float32))
+            chunks.append(para_gap)
+            dur = len(samples) / sr + len(para_gap) / sr
+            para_indices.append({"text": p_text, "raw_t0": round(cursor_raw, 3), "raw_t1": round(cursor_raw + dur, 3)})
+            cursor_raw += dur
+        if c_idx < len(chapters) - 1:
+            chunks.append(chap_gap)
+            cursor_raw += len(chap_gap) / sr
+        chap_meta.append({
+            "index": ch["index"],
+            "chapter_label": ch.get("chapter_label", f"Chapter {ch['index']}"),
+            "raw_start": round(ch_start_raw, 3),
+            "raw_end": round(cursor_raw, 3),
+            "paragraphs": para_indices,
+        })
+
+    raw_wav = audio_dir / "voice_raw.wav"
+    full = np.concatenate(chunks)
+    sf.write(str(raw_wav), full, sr)
+    print(f"[tts] Raw WAV written: {raw_wav} ({len(full)/sr:.2f}s)")
+    return raw_wav, chap_meta
+
+
+def tighten_and_master(raw_wav: Path, out_wav: Path, tempo: float = 1.04, max_sil_s: float = 0.42, keep_sil_s: float = 0.20, is_human: bool = False) -> float:
+    """Detect long silences, shrink cleanly, optional subtle rumble highpass, loudnorm -14 LUFS."""
+    sr = 24000
+    if is_human:
+        norm_in = raw_wav.with_name("voice_human_24k.wav")
+        subprocess.run([
+            "ffmpeg", "-y", "-i", str(raw_wav),
+            "-af", "highpass=f=75", "-ar", str(sr), "-ac", "1", "-c:a", "pcm_s16le", str(norm_in),
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        src_wav = norm_in
+    else:
+        src_wav = raw_wav
+
+    y, read_sr = sf.read(str(src_wav), dtype="float32")
+    if y.ndim > 1:
+        y = np.mean(y, axis=1)
+    assert read_sr == sr
+    abs_y = np.abs(y)
+    win = int(sr * 0.02)
+    keep = []
+    i = 0
+    thresh = 0.006 if not is_human else 0.008
+    n = len(y)
+    max_silence = int(sr * max_sil_s)
+    keep_silence = int(sr * keep_sil_s)
+    if max_sil_s > 0:
+        while i < n:
+            if np.max(abs_y[i : min(n, i + win)]) < thresh:
+                j = i
+                while j < n and np.max(abs_y[j : min(n, j + win)]) < thresh:
+                    j += win
+                sil_len = j - i
+                keep.append(y[i : i + min(sil_len, keep_silence if sil_len > max_silence else sil_len)])
+                i = j
+            else:
+                j = i
+                while j < n and np.max(abs_y[j : min(n, j + win)]) >= thresh:
+                    j += win
+                keep.append(y[i:j])
+                i = j
+        trimmed = np.concatenate(keep) if keep else y
+    else:
+        trimmed = y
+
+    tight_raw = raw_wav.with_name("voice_tight_24k.wav")
+    sf.write(str(tight_raw), trimmed, sr)
+
+    af = f"atempo={tempo:.2f},loudnorm=I=-14:TP=-1.5:LRA=7" if abs(tempo - 1.0) > 0.001 else "loudnorm=I=-14:TP=-1.5:LRA=7"
+    subprocess.run([
+        "ffmpeg", "-y", "-i", str(tight_raw),
+        "-af", af,
+        "-ar", "48000", "-ac", "2", "-c:a", "pcm_s16le",
+        str(out_wav),
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    probe = subprocess.run([
+        "ffprobe", "-v", "error", "-show_entries", "format=duration",
+        "-of", "default=noprint_wrappers=1:nokey=1", str(out_wav),
+    ], check=True, capture_output=True, text=True)
+    dur = float(probe.stdout.strip())
+    print(f"[audio] Mastered tight VO -> {out_wav} ({dur:.2f}s)")
+    return dur
+
+
+def norm_tok(w: str) -> str:
+    return re.sub(r"[^a-z0-9$%.'-]", "", w.lower())
+
+
+def run_whisper(voice_wav: Path) -> list[dict]:
+    """Decode to 16kHz mono float32 array via ffmpeg/soundfile (bypasses PyAV compatibility issues)."""
+    from faster_whisper import WhisperModel
+
+    wav_16k = voice_wav.with_name("whisper_16k.wav")
+    subprocess.run([
+        "ffmpeg", "-y", "-i", str(voice_wav),
+        "-ar", "16000", "-ac", "1", "-c:a", "pcm_s16le", str(wav_16k),
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    audio_np, _ = sf.read(str(wav_16k), dtype="float32")
+
+    print("[whisper] Transcribing tight voiceover...")
+    model = WhisperModel("small.en", device="cpu", compute_type="int8")
+    segments, _ = model.transcribe(audio_np, word_timestamps=True, condition_on_previous_text=False)
+    words = []
+    for seg in segments:
+        if seg.words:
+            for w in seg.words:
+                txt = w.word.strip()
+                if txt:
+                    words.append({"w": txt, "t0": round(w.start, 3), "t1": round(w.end, 3)})
+    return words
+
+
+def transcribe_and_align(voice_wav: Path, chap_meta: list[dict], raw_total: float, tight_total: float) -> tuple[list[dict], list[dict]]:
+    words = run_whisper(voice_wav)
+
+    # Proportional anchor + Whisper snap for clean chapter boundaries
+    scale = tight_total / max(0.01, raw_total)
+    chapters_out = []
+    cursor = 0.0
+    for idx, ch in enumerate(chap_meta):
+        est_start = round(ch["raw_start"] * scale, 2) if idx > 0 else 0.0
+        # Snap to nearest clean sentence-start gap around est_start
+        best_t = est_start
+        if idx > 0 and words:
+            candidates = [
+                words[k]["t0"]
+                for k in range(1, len(words))
+                if abs(words[k]["t0"] - est_start) <= 8.0 and (words[k]["t0"] - words[k - 1]["t1"]) >= 0.16
+            ]
+            if candidates:
+                best_t = min(candidates, key=lambda x: abs(x - est_start))
+        if idx > 0:
+            best_t = max(cursor + 8.0, best_t)
+            chapters_out[-1]["end"] = round(best_t, 2)
+        chapters_out.append({
+            "index": ch["index"],
+            "chapter_label": ch["chapter_label"],
+            "start": round(best_t, 2),
+            "end": round(tight_total + 1.0, 2),
+        })
+        cursor = best_t
+
+    return words, chapters_out
+
+
+def write_srt(words: list[dict], out_srt: Path) -> None:
+    def fmt(sec: float) -> str:
+        ms = int(round(sec * 1000))
+        h, rem = divmod(ms, 3600000)
+        m, rem = divmod(rem, 60000)
+        s, ms = divmod(rem, 1000)
+        return f"{h:02d}:{m:02d}:{s:02d},{ms:03d}"
+
+    lines, buf = [], []
+    idx = 1
+    for w in words:
+        buf.append(w)
+        if len(buf) >= 6 or w["w"].endswith((".", "!", "?")):
+            lines.append(f"{idx}\n{fmt(buf[0]['t0'])} --> {fmt(buf[-1]['t1'])}\n{' '.join(x['w'] for x in buf)}\n")
+            idx += 1
+            buf = []
+    if buf:
+        lines.append(f"{idx}\n{fmt(buf[0]['t0'])} --> {fmt(buf[-1]['t1'])}\n{' '.join(x['w'] for x in buf)}\n")
+    out_srt.write_text("\n".join(lines), encoding="utf-8")
+
+
+def align_chapters_by_text(words: list[dict], chapters_sb: list[dict], tight_total: float) -> list[dict]:
+    """Match each storyboard chapter's opening phrase onto the creator's spoken Whisper words."""
+    norm_w = [norm_tok(x["w"]) for x in words]
+    chapters_out = []
+    search_from = 0
+    for idx, ch in enumerate(chapters_sb):
+        start_t = 0.0
+        if idx > 0 and words:
+            anchor_tokens = [norm_tok(t) for t in " ".join(ch.get("paragraphs", [])[:1]).split() if norm_tok(t)][:8]
+            best_idx = None
+            best_score = 0
+            # Sliding n-gram match forward from previous chapter
+            est_idx = min(len(words) - 1, int(len(words) * idx / max(1, len(chapters_sb))))
+            lo = max(search_from + 8, int(est_idx * 0.5))
+            hi = min(len(norm_w) - 1, max(lo + 10, int(len(norm_w) * min(0.98, (idx + 0.6) / len(chapters_sb)))))
+            for k in range(lo, hi):
+                window = norm_w[k : k + len(anchor_tokens)]
+                score = sum(1 for a in anchor_tokens[:6] if a in window)
+                if score > best_score:
+                    best_score = score
+                    best_idx = k
+            if best_idx is not None and best_score >= 2:
+                start_t = round(words[best_idx]["t0"], 2)
+                search_from = best_idx
+            else:
+                start_t = round(words[min(len(words) - 1, est_idx)]["t0"], 2)
+                search_from = min(len(words) - 1, est_idx)
+            start_t = max(chapters_out[-1]["start"] + 8.0, start_t)
+            chapters_out[-1]["end"] = start_t
+        chapters_out.append({
+            "index": ch["index"],
+            "chapter_label": ch.get("chapter_label", f"Chapter {ch['index']}"),
+            "start": round(start_t, 2),
+            "end": round(tight_total + 1.0, 2),
+        })
+    return chapters_out
+
+
+def download_voice_url(url: str, dest: Path) -> Path:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    if "drive.google.com" in url:
+        import gdown
+        out = gdown.download(url, str(dest), quiet=False, fuzzy=True)
+        if not out:
+            raise RuntimeError("Google Drive download failed (check link permissions: Anyone with link).")
+        return Path(out)
+    urllib.request.urlretrieve(url, dest)
+    return dest
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--work-dir", required=True)
+    ap.add_argument("--custom-voice", default="", help="Path to creator-recorded audio (.mp3/.wav/.m4a)")
+    ap.add_argument("--voice-url", default="", help="Direct or Google Drive link to creator-recorded audio")
+    ap.add_argument("--trim-pauses", action="store_true", default=True)
+    ap.add_argument("--no-trim-pauses", action="store_true")
+    ap.add_argument("--voice", default="bm_george")
+    ap.add_argument("--speed", type=float, default=0.98)
+    ap.add_argument("--cache-dir", default=str(Path.home() / ".cache" / "hyperframes" / "tts"))
+    args = ap.parse_args()
+
+    wdir = Path(args.work_dir)
+    audio_dir = wdir / "audio"
+    audio_dir.mkdir(parents=True, exist_ok=True)
+    sb_path = wdir / "storyboard.json"
+    sb = json.loads(sb_path.read_text(encoding="utf-8")) if sb_path.exists() else None
+
+    tight_wav = audio_dir / "voice_tight.wav"
+    do_trim = not args.no_trim_pauses
+
+    voice_file: Path | None = None
+    if args.custom_voice:
+        voice_file = Path(args.custom_voice)
+    elif args.voice_url:
+        voice_file = download_voice_url(args.voice_url, audio_dir / "downloaded_voice_input")
+
+    if voice_file is not None:
+        if not voice_file.exists():
+            raise SystemExit(f"ERROR: Custom voice file not found: {voice_file}")
+        print(f"[voice] Processing creator's recorded voiceover: {voice_file}")
+        tight_total = tighten_and_master(
+            voice_file, tight_wav,
+            tempo=1.0,
+            max_sil_s=0.55 if do_trim else 0.0,
+            keep_sil_s=0.25,
+            is_human=True,
+        )
+        words = run_whisper(tight_wav)
+        (audio_dir / "words_tight.json").write_text(json.dumps(words, indent=2), encoding="utf-8")
+        write_srt(words, audio_dir / "captions.srt")
+        if sb and sb.get("chapters"):
+            chapters_out = align_chapters_by_text(words, sb["chapters"], tight_total)
+            (audio_dir / "chapters_times.json").write_text(json.dumps(chapters_out, indent=2), encoding="utf-8")
+            print(f"[done] Aligned {len(words)} spoken words to {len(chapters_out)} storyboard chapters.")
+        else:
+            print(f"[done] Transcribed {len(words)} spoken words ({tight_total:.1f}s); ready for storyboard generation.")
+        return
+
+    if not sb:
+        raise SystemExit("ERROR: Either --custom-voice/--voice-url or storyboard.json is required.")
+
+    raw_wav, chap_meta = synthesize_paragraphs(sb["chapters"], args.voice, args.speed, audio_dir, Path(args.cache_dir))
+    raw_total = chap_meta[-1]["raw_end"]
+    tight_total = tighten_and_master(raw_wav, tight_wav, tempo=1.04, max_sil_s=0.42 if do_trim else 0.0, keep_sil_s=0.20, is_human=False)
+
+    words, chapters_out = transcribe_and_align(tight_wav, chap_meta, raw_total, tight_total)
+    (audio_dir / "words_tight.json").write_text(json.dumps(words, indent=2), encoding="utf-8")
+    (audio_dir / "chapters_times.json").write_text(json.dumps(chapters_out, indent=2), encoding="utf-8")
+    write_srt(words, audio_dir / "captions.srt")
+    print(f"[done] Aligned {len(words)} words across {len(chapters_out)} chapters -> {audio_dir}")
+
+
+if __name__ == "__main__":
+    main()

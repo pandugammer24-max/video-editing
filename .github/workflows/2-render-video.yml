@@ -1,0 +1,264 @@
+name: "Step 2 - Apni Voice Se 1080p 2D Video Banayein"
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Video Title (optional if Step 1 script already generated, required for custom ad-lib audio)"
+        required: false
+        default: ""
+        type: string
+      voice_mode:
+        description: "Voiceover Source"
+        required: true
+        default: "uploaded_in_inputs"
+        type: choice
+        options:
+          - "uploaded_in_inputs"
+          - "download_from_url"
+          - "ai_kokoro"
+      voice_url:
+        description: "Direct link or Google Drive link (only if voice_mode = download_from_url)"
+        required: false
+        default: ""
+        type: string
+      resolution:
+        description: "Output Resolution (30 FPS)"
+        required: true
+        default: "1080p"
+        type: choice
+        options:
+          - "1080p"
+          - "720p"
+      trim_long_pauses:
+        description: "Tighten long pauses (>0.55s) in recorded voiceover"
+        required: true
+        default: true
+        type: boolean
+      ai_voice:
+        description: "AI Voice (only used if voice_mode = ai_kokoro)"
+        required: true
+        default: "bm_george"
+        type: choice
+        options:
+          - "bm_george"
+          - "am_adam"
+          - "af_heart"
+          - "bf_emma"
+
+concurrency:
+  group: doc-${{ github.run_id }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      parts_matrix: ${{ steps.mk_matrix.outputs.matrix }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install system FFmpeg & Chrome deps
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64
+
+      - name: Cache TTS & Whisper models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/hyperframes/tts
+            ~/.cache/huggingface
+          key: ai-models-v1
+
+      - name: Install Python dependencies
+        run: pip install -q -r tools/auto_doc/requirements.txt
+
+      - name: Ensure GSAP bundle
+        run: |
+          mkdir -p assets/vendor
+          if [ ! -f assets/vendor/gsap.min.js ]; then
+            curl -sSL "https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js" -o assets/vendor/gsap.min.js
+          fi
+
+      - name: Prepare storyboard & resolve voice input
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p work/audio
+          USE_SB=0
+          if [ -f inputs/storyboard.json ]; then
+            USE_SB=$(python -c 'import json; sb=json.load(open("inputs/storyboard.json")); inp="""${{ inputs.title }}""".strip().lower(); print("1" if (not inp or inp == sb.get("title","").strip().lower()) else "0")')
+          fi
+          if [ "$USE_SB" = "1" ]; then
+            cp inputs/storyboard.json work/storyboard.json
+            [ -f inputs/script.txt ] && cp inputs/script.txt work/script.txt
+          fi
+
+          PAUSE_FLAG=""
+          if [ "${{ inputs.trim_long_pauses }}" = "false" ]; then
+            PAUSE_FLAG="--no-trim-pauses"
+          fi
+
+          MODE="${{ inputs.voice_mode }}"
+          if [ "$MODE" = "uploaded_in_inputs" ]; then
+            VOICE_FILE=$(find inputs -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.aac" -o -iname "*.flac" -o -iname "*.ogg" \) | head -n 1 || true)
+            if [ -z "$VOICE_FILE" ]; then
+              echo "::error::inputs/ folder mein koi voice file (.mp3/.wav/.m4a) nahi mili! Upload karein ya voice_url use karein."
+              exit 1
+            fi
+            echo "Found creator voice: $VOICE_FILE"
+            python tools/auto_doc/02_voice_and_align.py --work-dir work --custom-voice "$VOICE_FILE" $PAUSE_FLAG
+          elif [ "$MODE" = "download_from_url" ]; then
+            if [ -z "${{ inputs.voice_url }}" ]; then
+              echo "::error::voice_url khali hai!"
+              exit 1
+            fi
+            python tools/auto_doc/02_voice_and_align.py --work-dir work --voice-url "${{ inputs.voice_url }}" $PAUSE_FLAG
+          else
+            if [ ! -f work/storyboard.json ]; then
+              TITLE="${{ inputs.title }}"
+              if [ -z "$TITLE" ]; then
+                echo "::error::AI mode mein Title likhna zaroori hai (ya pehle Step 1 chalayein)."
+                exit 1
+              fi
+              python tools/auto_doc/01_generate_script.py --title "$TITLE" --out-dir work --root .
+            fi
+            python tools/auto_doc/02_voice_and_align.py --work-dir work --voice "${{ inputs.ai_voice }}" $PAUSE_FLAG
+          fi
+
+          # If creator uploaded custom audio directly without Step 1 storyboard, build storyboard from transcript
+          if [ ! -f work/storyboard.json ] || [ ! -f work/audio/chapters_times.json ]; then
+            TITLE="${{ inputs.title }}"
+            if [ -z "$TITLE" ]; then
+              TITLE="Business Economics Documentary"
+            fi
+            python tools/auto_doc/01_generate_script.py \
+              --title "$TITLE" \
+              --out-dir work \
+              --root . \
+              --from-transcript work/audio/words_tight.json
+          fi
+
+      - name: Build 2D SVG Chapters, Captions & Carved Audio
+        run: |
+          python tools/auto_doc/03_build_project.py \
+            --work-dir work \
+            --root . \
+            --resolution "${{ inputs.resolution }}"
+
+      - name: Render 3 Bespoke YouTube Thumbnails (1280x720)
+        run: |
+          python -m playwright install chromium
+          python tools/auto_doc/04_build_thumbnails.py --work-dir work
+
+      - name: Emit parallel chapter matrix
+        id: mk_matrix
+        run: |
+          MATRIX=$(python -c 'import json; d=json.load(open("work/parts_manifest.json")); print(json.dumps([x["part"] for x in d]))')
+          echo "matrix=$MATRIX" >> "$GITHUB_OUTPUT"
+          echo "Matrix: $MATRIX"
+
+      - name: Upload prepared documentary workspace
+        uses: actions/upload-artifact@v4
+        with:
+          name: doc-workspace
+          path: |
+            work/storyboard.json
+            work/script.txt
+            work/parts_manifest.json
+            work/audio/master_audio.wav
+            work/audio/captions.srt
+            work/audio/chapters_times.json
+            work/parts/
+            work/thumbnails/
+          retention-days: 3
+
+  render_chapter:
+    needs: prepare
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: ${{ fromJson(needs.prepare.outputs.parts_matrix) }}
+    steps:
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install FFmpeg & browser libraries
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64
+
+      - name: Download prepared chapter workspace
+        uses: actions/download-artifact@v4
+        with:
+          name: doc-workspace
+          path: work
+
+      - name: Check & Render ${{ matrix.part }} at 30fps
+        run: |
+          mkdir -p rendered
+          npx --yes hyperframes@latest check "work/parts/${{ matrix.part }}" --samples 6 --timeout 30000
+          npx --yes hyperframes@latest render "work/parts/${{ matrix.part }}" --fps 30 --quality delivery -o "rendered/${{ matrix.part }}.mp4"
+
+      - name: Upload rendered chapter MP4
+        uses: actions/upload-artifact@v4
+        with:
+          name: part-${{ matrix.part }}
+          path: rendered/${{ matrix.part }}.mp4
+          retention-days: 2
+
+  assemble:
+    needs: [prepare, render_chapter]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11 & FFmpeg
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Download workspace & rendered chapter parts
+        uses: actions/download-artifact@v4
+        with:
+          path: dl
+
+      - name: Assemble Final MP4, Thumbnails & YouTube Chapters
+        run: |
+          mkdir -p collected_parts final_output
+          find dl -name "part_*.mp4" -exec cp {} collected_parts/ \;
+          python tools/auto_doc/05_assemble_final.py \
+            --work-dir dl/doc-workspace \
+            --parts-dir collected_parts \
+            --out-mp4 "final_output/documentary_${{ inputs.resolution }}.mp4"
+          cp dl/doc-workspace/thumbnails/* final_output/
+          cp dl/doc-workspace/audio/captions.srt final_output/
+          if [ -f dl/doc-workspace/script.txt ]; then cp dl/doc-workspace/script.txt final_output/; fi
+          if [ -f inputs/script.txt ] && [ ! -f final_output/script.txt ]; then cp inputs/script.txt final_output/; fi
+
+      - name: Upload Final Documentary Package
+        uses: actions/upload-artifact@v4
+        with:
+          name: final-documentary-package
+          path: final_output/
+          retention-days: 14

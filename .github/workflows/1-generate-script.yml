@@ -1,0 +1,71 @@
+name: "Step 1 - Script Likhein (Title to Script)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Video Title (e.g. Why 78% of Restaurants Fail in Year One)"
+        required: true
+        type: string
+      target_minutes:
+        description: "Target Video Length (minutes)"
+        required: true
+        default: "17"
+        type: choice
+        options:
+          - "15"
+          - "17"
+          - "19"
+      angle_notes:
+        description: "Optional specific angle, numbers, or case study instructions"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  generate_script:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Generate 15-20 min Documentary Script & Storyboard
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p inputs
+          python tools/auto_doc/01_generate_script.py \
+            --title "${{ inputs.title }}" \
+            --target-minutes "${{ inputs.target_minutes }}" \
+            --angle-notes "${{ inputs.angle_notes }}" \
+            --out-dir inputs \
+            --root .
+
+      - name: Save generated script & storyboard to repo (inputs/)
+        run: |
+          git config user.name "Documentary Studio Bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add inputs/script.txt inputs/storyboard.json inputs/blueprint.json
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "script: generate for ${{ inputs.title }}"
+            git push
+          fi
+
+      - name: Upload Script Artifact for Recording
+        uses: actions/upload-artifact@v4
+        with:
+          name: script-to-record
+          path: |
+            inputs/script.txt
+            inputs/storyboard.json
+          retention-days: 14
