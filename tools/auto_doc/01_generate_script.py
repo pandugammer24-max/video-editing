@@ -10,6 +10,7 @@ import os
 import re
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -17,6 +18,65 @@ from typing import Any
 from svg_scenes import SCENE_REGISTRY
 
 GEMINI_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+GEMINI_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models?key={key}"
+
+_DISCOVERED_MODELS: list[str] = []
+
+
+def parse_json_lenient(raw: str) -> Any:
+    s = raw.strip()
+    if s.startswith("```"):
+        s = re.sub(r"^```(?:json)?\s*", "", s, flags=re.IGNORECASE)
+        s = re.sub(r"\s*```$", "", s)
+    try:
+        return json.loads(s)
+    except json.JSONDecodeError:
+        m = re.search(r"(\{.*\}|\[.*\])", s, flags=re.DOTALL)
+        if m:
+            return json.loads(m.group(1))
+        raise
+
+
+def discover_text_models(api_key: str) -> list[str]:
+    global _DISCOVERED_MODELS
+    if _DISCOVERED_MODELS:
+        return _DISCOVERED_MODELS
+    url = GEMINI_MODELS_URL.format(key=urllib.parse.quote(api_key, safe=""))
+    found: list[str] = []
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        for m in data.get("models", []):
+            name = m.get("name", "").replace("models/", "")
+            methods = m.get("supportedGenerationMethods", [])
+            low = name.lower()
+            if (
+                "generateContent" in methods
+                and "gemini" in low
+                and not any(bad in low for bad in ("tts", "image", "imagen", "embedding", "aqa", "robotics", "native-audio", "computer-use"))
+            ):
+                found.append(name)
+    except Exception as e:
+        print(f"[gemini] Model list lookup note: {e}")
+
+    def score(n: str) -> tuple:
+        low = n.lower()
+        tier = 5
+        for idx, tag in enumerate(["3.6", "3.5", "3.1", "3.", "2.5", "2.0", "1.5"]):
+            if tag in low:
+                tier = idx
+                break
+        is_flash = 0 if "flash" in low and "lite" not in low else (1 if "pro" in low else 2)
+        is_exp = 1 if ("exp" in low or "preview" in low) else 0
+        return (tier, is_flash, is_exp, low)
+
+    ranked = sorted(dict.fromkeys(found), key=score)
+    for fb in ["gemini-3.5-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-2.5-flash", "gemini-2.0-flash"]:
+        if fb not in ranked:
+            ranked.append(fb)
+    _DISCOVERED_MODELS = ranked
+    print(f"[gemini] Candidate text models: {ranked[:6]}")
+    return _DISCOVERED_MODELS
 
 BANNED_CLICHES = [
     "game-changer", "game changer", "dive in", "dive deep", "deep dive",
@@ -39,8 +99,11 @@ def load_brand_context(root: Path) -> str:
     return "\n\n".join(parts)
 
 
-def call_gemini(api_key: str, prompt: str, model: str = "gemini-2.5-flash", json_mode: bool = True) -> str:
-    url = GEMINI_ENDPOINT.format(model=model, key=api_key)
+def call_gemini(api_key: str, prompt: str, model: str = "", json_mode: bool = True) -> str:
+    models = discover_text_models(api_key)
+    if model and model in models:
+        models = [model] + [m for m in models if m != model]
+
     payload: dict[str, Any] = {
         "contents": [{"parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -52,34 +115,37 @@ def call_gemini(api_key: str, prompt: str, model: str = "gemini-2.5-flash", json
         payload["generationConfig"]["responseMimeType"] = "application/json"
 
     data = json.dumps(payload).encode("utf-8")
+    key_q = urllib.parse.quote(api_key.strip(), safe="")
     last_err: Exception | None = None
-    for attempt in range(5):
-        req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
-        try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
-                body = json.loads(resp.read().decode("utf-8"))
-            candidates = body.get("candidates", [])
-            if not candidates:
-                raise RuntimeError(f"Empty Gemini response: {body}")
-            text = "".join(p.get("text", "") for p in candidates[0]["content"]["parts"])
-            return text.strip()
-        except urllib.error.HTTPError as e:
-            err_body = e.read().decode("utf-8", errors="ignore")
-            last_err = RuntimeError(f"HTTP {e.code}: {err_body[:400]}")
-            if e.code in (429, 500, 503):
-                wait = min(60, 8 * (attempt + 1))
-                print(f"[gemini] {e.code} retry {attempt+1}/5 after {wait}s...")
-                time.sleep(wait)
-                continue
-            if model != "gemini-2.0-flash" and e.code == 404:
-                model = "gemini-2.0-flash"
-                url = GEMINI_ENDPOINT.format(model=model, key=api_key)
-                continue
-            raise last_err
-        except Exception as e:
-            last_err = e
-            time.sleep(4 * (attempt + 1))
-    raise RuntimeError(f"Gemini failed after retries: {last_err}")
+
+    for m in models:
+        url = GEMINI_ENDPOINT.format(model=m, key=key_q)
+        for attempt in range(4):
+            req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
+            try:
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    body = json.loads(resp.read().decode("utf-8"))
+                candidates = body.get("candidates", [])
+                if not candidates:
+                    raise RuntimeError(f"Empty Gemini response ({m}): {body}")
+                text = "".join(p.get("text", "") for p in candidates[0]["content"]["parts"])
+                return text.strip()
+            except urllib.error.HTTPError as e:
+                err_body = e.read().decode("utf-8", errors="ignore")
+                last_err = RuntimeError(f"HTTP {e.code} on {m}: {err_body[:400]}")
+                if e.code in (429, 500, 503):
+                    wait = min(60, 8 * (attempt + 1))
+                    print(f"[gemini] {m} returned {e.code}, retry {attempt+1}/4 after {wait}s...")
+                    time.sleep(wait)
+                    continue
+                if e.code in (400, 404):
+                    print(f"[gemini] {m} unavailable ({e.code}), trying next model...")
+                    break
+                raise last_err
+            except Exception as e:
+                last_err = e
+                time.sleep(4 * (attempt + 1))
+    raise RuntimeError(f"Gemini failed across models: {last_err}")
 
 
 def clean_text(s: str) -> str:
@@ -90,14 +156,17 @@ def clean_text(s: str) -> str:
 
 
 def build_blueprint(api_key: str, brand_ctx: str, title: str, target_minutes: int, angle_notes: str, model: str) -> dict:
+    target_minutes = max(1, min(40, int(target_minutes)))
+    n_chaps = max(3, min(12, round(target_minutes / 2.0)))
     target_words = int(target_minutes * 138)
+    per_ch_words = max(120, int(target_words / n_chaps))
     prompt = f"""You are a senior documentary scriptwriter & financial unit-economics analyst inspired by MagnatesMedia, How Money Works, and Wendover Productions.
 Channel brand context:
 {brand_ctx}
 
-TASK: Design a rigorous, engaging 9-chapter investigative documentary blueprint for this YouTube video title:
+TASK: Design a rigorous, engaging {n_chaps}-chapter investigative documentary blueprint for this YouTube video title:
 TITLE: "{title}"
-TARGET DURATION: ~{target_minutes} minutes (~{target_words} spoken words total, ~240-310 words per chapter).
+TARGET DURATION: ~{target_minutes} minutes (~{target_words} spoken words total, ~{per_ch_words} words per chapter).
 EXTRA USER NOTES: {angle_notes or "None"}
 
 RULES:
@@ -137,10 +206,10 @@ RULES:
     }}
   ]
 }}
-Provide exactly 9 chapters covering the opening hook through the 5 operational fixes and resolution callback."""
+Provide all {n_chaps} chapters covering the opening hook through the operational fixes and resolution callback."""
     raw = call_gemini(api_key, prompt, model=model, json_mode=True)
-    bp = json.loads(raw)
-    if len(bp.get("chapters", [])) < 6:
+    bp = parse_json_lenient(raw)
+    if len(bp.get("chapters", [])) < 3:
         raise RuntimeError("Blueprint returned too few chapters")
     return bp
 
@@ -195,7 +264,7 @@ Return JSON array ONLY:
   }}
 ]"""
     raw = call_gemini(api_key, prompt, model=model, json_mode=True)
-    return json.loads(raw)
+    return parse_json_lenient(raw)
 
 
 def generate_mock_package(title: str, target_minutes: int) -> dict:
@@ -310,7 +379,7 @@ Return valid JSON:
     }}
   ]
 }}"""
-    sb_ai = json.loads(call_gemini(api_key, prompt, model=model, json_mode=True))
+    sb_ai = parse_json_lenient(call_gemini(api_key, prompt, model=model, json_mode=True))
     ai_by_idx = {c["index"]: c for c in sb_ai.get("chapters", [])}
     merged_chapters = []
     chap_times = []
@@ -334,13 +403,14 @@ def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--title", required=True)
     ap.add_argument("--out-dir", required=True)
-    ap.add_argument("--target-minutes", type=int, default=17)
+    ap.add_argument("--target-minutes", type=float, default=15.0)
     ap.add_argument("--angle-notes", default="")
-    ap.add_argument("--model", default="gemini-2.5-flash")
+    ap.add_argument("--model", default="")
     ap.add_argument("--root", default=".")
     ap.add_argument("--from-transcript", default="", help="Build storyboard directly from words_tight.json")
     ap.add_argument("--mock", action="store_true")
     args = ap.parse_args()
+    target_mins = max(1, min(40, int(round(args.target_minutes))))
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -361,14 +431,14 @@ def main() -> None:
         return
 
     if args.mock:
-        pkg = generate_mock_package(args.title, args.target_minutes)
+        pkg = generate_mock_package(args.title, target_mins)
     else:
         api_key = os.environ.get("GEMINI_API_KEY", "").strip()
         if not api_key:
             raise SystemExit("ERROR: GEMINI_API_KEY environment variable is missing.")
         brand_ctx = load_brand_context(Path(args.root))
-        print(f"[1/3] Generating documentary blueprint for: {args.title}")
-        bp = build_blueprint(api_key, brand_ctx, args.title, args.target_minutes, args.angle_notes, args.model)
+        print(f"[1/3] Generating {target_mins}-min documentary blueprint for: {args.title}")
+        bp = build_blueprint(api_key, brand_ctx, args.title, target_mins, args.angle_notes, args.model)
         (out_dir / "blueprint.json").write_text(json.dumps(bp, indent=2), encoding="utf-8")
 
         all_chapters: list[dict] = []
@@ -387,7 +457,7 @@ def main() -> None:
 
         pkg = {
             "title": args.title,
-            "target_minutes": args.target_minutes,
+            "target_minutes": target_mins,
             "thumbnail": bp.get("thumbnail", {}),
             "unit_model": bp.get("unit_model", {}),
             "chapters": all_chapters,

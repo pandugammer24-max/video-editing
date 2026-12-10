@@ -4,19 +4,36 @@ on:
   workflow_dispatch:
     inputs:
       title:
-        description: "Video Title (optional if Step 1 script already generated, required for custom ad-lib audio)"
+        description: "Video Title (optional if Step 1 script already generated, required if skipping Step 1)"
         required: false
         default: ""
+        type: string
+      target_minutes:
+        description: "Video Length (minutes) — manual number likhein agar Step 1 skip kiya hai (e.g. 5, 12, 15, 18)"
+        required: true
+        default: "15"
         type: string
       voice_mode:
         description: "Voiceover Source"
         required: true
-        default: "uploaded_in_inputs"
+        default: "gemini_tts"
         type: choice
         options:
+          - "gemini_tts"
           - "uploaded_in_inputs"
           - "download_from_url"
           - "ai_kokoro"
+      gemini_voice:
+        description: "Gemini Voice (if voice_mode = gemini_tts)"
+        required: true
+        default: "Charon"
+        type: choice
+        options:
+          - "Charon"
+          - "Orus"
+          - "Fenrir"
+          - "Kore"
+          - "Puck"
       voice_url:
         description: "Direct link or Google Drive link (only if voice_mode = download_from_url)"
         required: false
@@ -31,12 +48,12 @@ on:
           - "1080p"
           - "720p"
       trim_long_pauses:
-        description: "Tighten long pauses (>0.55s) in recorded voiceover"
+        description: "Tighten long pauses (>0.55s)"
         required: true
         default: true
         type: boolean
       ai_voice:
-        description: "AI Voice (only used if voice_mode = ai_kokoro)"
+        description: "Offline Kokoro fallback voice"
         required: true
         default: "bm_george"
         type: choice
@@ -131,12 +148,21 @@ jobs:
             if [ ! -f work/storyboard.json ]; then
               TITLE="${{ inputs.title }}"
               if [ -z "$TITLE" ]; then
-                echo "::error::AI mode mein Title likhna zaroori hai (ya pehle Step 1 chalayein)."
+                echo "::error::AI/Gemini mode mein Title likhna zaroori hai (ya pehle Step 1 chalayein)."
                 exit 1
               fi
-              python tools/auto_doc/01_generate_script.py --title "$TITLE" --out-dir work --root .
+              python tools/auto_doc/01_generate_script.py --title "$TITLE" --target-minutes "${{ inputs.target_minutes }}" --out-dir work --root .
             fi
-            python tools/auto_doc/02_voice_and_align.py --work-dir work --voice "${{ inputs.ai_voice }}" $PAUSE_FLAG
+            TTS_PROV="gemini"
+            if [ "$MODE" = "ai_kokoro" ]; then
+              TTS_PROV="kokoro"
+            fi
+            python tools/auto_doc/02_voice_and_align.py \
+              --work-dir work \
+              --tts-provider "$TTS_PROV" \
+              --gemini-voice "${{ inputs.gemini_voice }}" \
+              --voice "${{ inputs.ai_voice }}" \
+              $PAUSE_FLAG
           fi
 
           # If creator uploaded custom audio directly without Step 1 storyboard, build storyboard from transcript

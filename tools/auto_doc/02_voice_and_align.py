@@ -5,10 +5,15 @@ master loudness to ~-14 LUFS, and align word timestamps with faster-whisper.
 from __future__ import annotations
 
 import argparse
+import base64
 import json
+import os
 import re
 import subprocess
 import sys
+import time
+import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -17,6 +22,139 @@ import soundfile as sf
 
 MODEL_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/kokoro-v1.0.onnx"
 VOICES_URL = "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.0/voices-v1.0.bin"
+GEMINI_TTS_MODELS_URL = "https://generativelanguage.googleapis.com/v1beta/models?key={key}"
+GEMINI_TTS_ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
+
+
+def discover_tts_models(api_key: str) -> list[str]:
+    url = GEMINI_TTS_MODELS_URL.format(key=urllib.parse.quote(api_key.strip(), safe=""))
+    found: list[str] = []
+    try:
+        with urllib.request.urlopen(url, timeout=30) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        for m in data.get("models", []):
+            name = m.get("name", "").replace("models/", "")
+            methods = m.get("supportedGenerationMethods", [])
+            if "generateContent" in methods and "tts" in name.lower():
+                found.append(name)
+    except Exception as e:
+        print(f"[gemini-tts] Model lookup note: {e}")
+
+    for fb in ["gemini-3.1-flash-tts", "gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"]:
+        if fb not in found:
+            found.append(fb)
+    # Prefer newest flash tts
+    found.sort(key=lambda n: (0 if "flash" in n.lower() else 1, -len(n)))
+    print(f"[gemini-tts] Candidate TTS models: {found[:5]}")
+    return found
+
+
+def _decode_gemini_audio(raw_bytes: bytes, mime: str, tmp_dir: Path, tag: str) -> np.ndarray:
+    """Decode Gemini audio payload (L16 PCM or WAV/MP3) cleanly into 24kHz mono float32."""
+    low = mime.lower()
+    if ("l16" in low or "pcm" in low or not raw_bytes.startswith((b"RIFF", b"ID3", b"\xff\xfb", b"OggS"))):
+        sr_in = 24000
+        m = re.search(r"rate=(\d+)", low)
+        if m:
+            sr_in = int(m.group(1))
+        samples = np.frombuffer(raw_bytes[: len(raw_bytes) - (len(raw_bytes) % 2)], dtype=np.int16).astype(np.float32) / 32768.0
+        if sr_in == 24000:
+            return samples
+        src_p = tmp_dir / f"{tag}_in.wav"
+        dst_p = tmp_dir / f"{tag}_24k.wav"
+        sf.write(str(src_p), samples, sr_in)
+        subprocess.run(["ffmpeg", "-y", "-i", str(src_p), "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst_p)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        out, _ = sf.read(str(dst_p), dtype="float32")
+        return out
+    src_p = tmp_dir / f"{tag}_enc.bin"
+    dst_p = tmp_dir / f"{tag}_24k.wav"
+    src_p.write_bytes(raw_bytes)
+    subprocess.run(["ffmpeg", "-y", "-i", str(src_p), "-ar", "24000", "-ac", "1", "-c:a", "pcm_s16le", str(dst_p)], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    out, _ = sf.read(str(dst_p), dtype="float32")
+    return out
+
+
+def synthesize_gemini_tts(chapters: list[dict], voice_name: str, api_key: str, audio_dir: Path) -> tuple[Path, list[dict]]:
+    """Generate realistic voiceover chapter-by-chapter via Gemini TTS API (conserves RPM/RPD)."""
+    models = discover_tts_models(api_key)
+    key_q = urllib.parse.quote(api_key.strip(), safe="")
+    sr = 24000
+    chap_gap = np.zeros(int(sr * 0.55), dtype=np.float32)
+    tmp_dir = audio_dir / "gemini_chunks"
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+
+    chunks = []
+    chap_meta = []
+    cursor_raw = 0.0
+
+    for c_idx, ch in enumerate(chapters):
+        ch_start_raw = cursor_raw
+        full_ch_text = "\n\n".join(ch["paragraphs"])
+        payload = {
+            "contents": [{"role": "user", "parts": [{"text": f"Narrate cleanly in a calm, measured, authoritative documentary voice:\n\n{full_ch_text}"}]}],
+            "generationConfig": {
+                "responseModalities": ["AUDIO"],
+                "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice_name}}},
+            },
+        }
+        data = json.dumps(payload).encode("utf-8")
+        pcm_samples = None
+        last_err: Exception | None = None
+
+        for m in models:
+            url = GEMINI_TTS_ENDPOINT.format(model=m, key=key_q)
+            for attempt in range(4):
+                req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
+                try:
+                    with urllib.request.urlopen(req, timeout=180) as resp:
+                        body = json.loads(resp.read().decode("utf-8"))
+                    parts = body["candidates"][0]["content"]["parts"]
+                    inline = next((p["inlineData"] for p in parts if "inlineData" in p), None)
+                    if not inline or not inline.get("data"):
+                        raise RuntimeError(f"No inline audio returned from {m}")
+                    raw_bytes = base64.b64decode(inline["data"])
+                    pcm_samples = _decode_gemini_audio(raw_bytes, inline.get("mimeType", ""), tmp_dir, f"ch{c_idx+1}")
+                    break
+                except urllib.error.HTTPError as e:
+                    err_body = e.read().decode("utf-8", errors="ignore")
+                    last_err = RuntimeError(f"TTS HTTP {e.code} on {m}: {err_body[:300]}")
+                    if e.code in (429, 500, 503):
+                        wait = min(45, 7 * (attempt + 1))
+                        print(f"[gemini-tts] {m} {e.code}, retry {attempt+1}/4 after {wait}s...")
+                        time.sleep(wait)
+                        continue
+                    if e.code in (400, 404):
+                        break
+                    raise last_err
+                except Exception as e:
+                    last_err = e
+                    time.sleep(3 * (attempt + 1))
+            if pcm_samples is not None:
+                break
+
+        if pcm_samples is None:
+            raise RuntimeError(f"Gemini TTS failed on chapter {c_idx+1}: {last_err}")
+
+        chunks.append(pcm_samples)
+        dur = len(pcm_samples) / sr
+        cursor_raw += dur
+        if c_idx < len(chapters) - 1:
+            chunks.append(chap_gap)
+            cursor_raw += len(chap_gap) / sr
+        chap_meta.append({
+            "index": ch["index"],
+            "chapter_label": ch.get("chapter_label", f"Chapter {ch['index']}"),
+            "raw_start": round(ch_start_raw, 3),
+            "raw_end": round(cursor_raw, 3),
+            "paragraphs": [{"text": full_ch_text, "raw_t0": round(ch_start_raw, 3), "raw_t1": round(cursor_raw, 3)}],
+        })
+        time.sleep(2.0)
+
+    raw_wav = audio_dir / "voice_raw.wav"
+    full = np.concatenate(chunks)
+    sf.write(str(raw_wav), full, sr)
+    print(f"[gemini-tts] Raw WAV written ({voice_name}): {raw_wav} ({len(full)/sr:.2f}s)")
+    return raw_wav, chap_meta
 
 
 def ensure_kokoro_models(cache_dir: Path) -> tuple[Path, Path]:
@@ -284,6 +422,8 @@ def main() -> None:
     ap.add_argument("--voice-url", default="", help="Direct or Google Drive link to creator-recorded audio")
     ap.add_argument("--trim-pauses", action="store_true", default=True)
     ap.add_argument("--no-trim-pauses", action="store_true")
+    ap.add_argument("--tts-provider", choices=["gemini", "kokoro"], default="gemini")
+    ap.add_argument("--gemini-voice", default="Charon")
     ap.add_argument("--voice", default="bm_george")
     ap.add_argument("--speed", type=float, default=0.98)
     ap.add_argument("--cache-dir", default=str(Path.home() / ".cache" / "hyperframes" / "tts"))
@@ -329,9 +469,22 @@ def main() -> None:
     if not sb:
         raise SystemExit("ERROR: Either --custom-voice/--voice-url or storyboard.json is required.")
 
-    raw_wav, chap_meta = synthesize_paragraphs(sb["chapters"], args.voice, args.speed, audio_dir, Path(args.cache_dir))
+    raw_wav, chap_meta = None, None
+    if args.tts_provider == "gemini":
+        api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+        if api_key:
+            try:
+                raw_wav, chap_meta = synthesize_gemini_tts(sb["chapters"], args.gemini_voice, api_key, audio_dir)
+            except Exception as e:
+                print(f"[warn] Gemini TTS failed ({e}); falling back cleanly to Kokoro ONNX ({args.voice}).")
+        else:
+            print("[warn] GEMINI_API_KEY missing for Gemini TTS; falling back cleanly to Kokoro ONNX.")
+
+    if raw_wav is None:
+        raw_wav, chap_meta = synthesize_paragraphs(sb["chapters"], args.voice, args.speed, audio_dir, Path(args.cache_dir))
+
     raw_total = chap_meta[-1]["raw_end"]
-    tight_total = tighten_and_master(raw_wav, tight_wav, tempo=1.04, max_sil_s=0.42 if do_trim else 0.0, keep_sil_s=0.20, is_human=False)
+    tight_total = tighten_and_master(raw_wav, tight_wav, tempo=1.02 if args.tts_provider == "gemini" else 1.04, max_sil_s=0.42 if do_trim else 0.0, keep_sil_s=0.20, is_human=False)
 
     words, chapters_out = transcribe_and_align(tight_wav, chap_meta, raw_total, tight_total)
     (audio_dir / "words_tight.json").write_text(json.dumps(words, indent=2), encoding="utf-8")
