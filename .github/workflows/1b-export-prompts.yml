@@ -96,8 +96,12 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install FFmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Ensure FFmpeg
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 update -qq
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 install -y -qq ffmpeg
+          fi
 
       - name: Cache TTS & Whisper AI models
         uses: actions/cache@v4

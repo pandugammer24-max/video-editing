@@ -113,8 +113,12 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Install FFmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Install FFmpeg (if missing)
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 update -qq
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 install -y -qq ffmpeg
+          fi
 
       - name: Cache TTS & Whisper AI models
         uses: actions/cache@v4
@@ -243,8 +247,12 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install system FFmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Ensure FFmpeg
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 update -qq
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 install -y -qq ffmpeg
+          fi
 
       - name: Download Audio Checkpoint
         uses: actions/download-artifact@v4
@@ -314,6 +322,7 @@ jobs:
   render_chapter:
     needs: prepare_visuals
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
@@ -324,10 +333,14 @@ jobs:
         with:
           node-version: "22"
 
-      - name: Install FFmpeg & browser libraries
+      - name: Ensure FFmpeg & Chrome libraries
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64
+          if ! command -v ffmpeg >/dev/null 2>&1 || ! command -v google-chrome >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 update -qq
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 install -y -qq ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64
+          else
+            echo "FFmpeg & Chrome already installed — skipping apt-get!"
+          fi
 
       - name: Download prepared chapter workspace
         uses: actions/download-artifact@v4
@@ -361,8 +374,12 @@ jobs:
         with:
           python-version: "3.11"
 
-      - name: Install FFmpeg
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Install FFmpeg (if missing)
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 update -qq
+            sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 install -y -qq ffmpeg
+          fi
 
       - name: Download workspace & rendered chapter parts
         uses: actions/download-artifact@v4
