@@ -149,7 +149,7 @@ def main() -> None:
         "-f", "concat", "-safe", "0", "-i", str(concat_list),
         "-i", str(master_audio),
         "-map", "0:v:0", "-map", "1:a:0",
-        "-c:v", "copy",
+        "-c:v", "libx264", "-crf", "23", "-preset", "faster", "-pix_fmt", "yuv420p", "-tune", "animation",
         "-c:a", "aac", "-b:a", "192k", "-ar", "48000", "-ac", "2",
         "-shortest", "-movflags", "+faststart",
         str(out_mp4),

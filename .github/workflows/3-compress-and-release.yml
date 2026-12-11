@@ -1,0 +1,94 @@
+name: "Step 3 - 600MB Video Ko Chhota (Compact MP4 + Direct Link) Karein"
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Optional: Step 2 Run ID (khali chhodein = khud latest completed video uthayega)"
+        required: false
+        default: ""
+        type: string
+      target_size:
+        description: "Download Size Mode"
+        required: true
+        default: "720p_small (~70-100 MB)"
+        type: choice
+        options:
+          - "720p_small (~70-100 MB)"
+          - "1080p_compact (~120-180 MB)"
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  shrink_and_release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ensure FFmpeg
+        run: |
+          if ! command -v ffmpeg >/dev/null 2>&1; then
+            sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+          fi
+
+      - name: Find & Download Latest Final Video Artifact (Inside GitHub Cloud)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          INPUT_RUN_ID: ${{ inputs.run_id }}
+        run: |
+          mkdir -p dl_in out_compact
+          RUN_ID="$INPUT_RUN_ID"
+          if [ -z "$RUN_ID" ]; then
+            RUN_ID=$(gh api "repos/${{ github.repository }}/actions/runs?status=completed&per_page=20" \
+              --jq '[.workflow_runs[] | select(.conclusion == "success" and (.name | contains("Step 2")))] | .[0].id')
+          fi
+          echo "Using Step 2 Run ID: $RUN_ID"
+          if [ -z "$RUN_ID" ] || [ "$RUN_ID" = "null" ]; then
+            echo "::error::Koi completed Step 2 run nahi mila!"
+            exit 1
+          fi
+
+          ART_NAME=$(gh api "repos/${{ github.repository }}/actions/runs/${RUN_ID}/artifacts" \
+            --jq '[.artifacts[] | select(.name != "doc-audio" and .name != "doc-workspace" and (.name | startswith("part-") | not))] | .[0].name')
+          echo "Downloading final artifact inside GitHub: $ART_NAME"
+          gh run download "$RUN_ID" --repo "${{ github.repository }}" --name "$ART_NAME" --dir dl_in
+
+          MP4=$(find dl_in -maxdepth 2 -type f -iname "*.mp4" | head -n 1)
+          echo "Found MP4: $MP4 ($(du -h "$MP4" | cut -f1))"
+          cp dl_in/*.jpg dl_in/*.png dl_in/*.txt dl_in/*.srt out_compact/ 2>/dev/null || true
+          echo "ORIG_MP4=$MP4" >> "$GITHUB_ENV"
+
+      - name: Compress Video for Fast Download (Zero Visible Loss)
+        run: |
+          BASENAME=$(basename "$ORIG_MP4")
+          OUT_MP4="out_compact/${BASENAME}"
+          MODE="${{ inputs.target_size }}"
+          if [[ "$MODE" == 720p* ]]; then
+            ffmpeg -y -i "$ORIG_MP4" \
+              -vf "scale=-2:720" \
+              -c:v libx264 -crf 24 -preset faster -pix_fmt yuv420p -tune animation \
+              -c:a copy -movflags +faststart "$OUT_MP4"
+          else
+            ffmpeg -y -i "$ORIG_MP4" \
+              -c:v libx264 -crf 25 -preset faster -pix_fmt yuv420p -tune animation \
+              -c:a copy -movflags +faststart "$OUT_MP4"
+          fi
+          ls -lh "$OUT_MP4"
+          echo "OUT_MP4=$OUT_MP4" >> "$GITHUB_ENV"
+
+      - name: Publish Direct .mp4 Download Link (GitHub Release)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete "latest-video" --repo "${{ github.repository }}" -y 2>/dev/null || true
+          gh release create "latest-video" out_compact/* \
+            --repo "${{ github.repository }}" \
+            --title "Latest Compact Rendered Video" \
+            --notes "Compressed fast-download package ready. Click the .mp4 below to download directly without needing a 600MB zip!"
+
+      - name: Upload Compact Artifact (~70-150 MB)
+        uses: actions/upload-artifact@v4
+        with:
+          name: compact-video-package
+          path: out_compact/
+          retention-days: 7
