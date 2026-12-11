@@ -183,17 +183,17 @@ def slice_words_into_shots(words: list[dict], total_dur: float, pace: float = 5.
 
 def enrich_shots_with_gemini(shots: list[dict], title: str, theme: str, api_key: str) -> list[dict]:
     """Generate a UNIQUE visual scene prompt per ~5s dialogue line so zero scenes repeat."""
-    if not api_key:
+    if not api_key or not shots:
         return []
     enriched: dict[int, dict] = {}
-    batch_sz = 20
+    batch_sz = 40
     style_hint = (
         "Casual Finance 2D hand-drawn stickman scene on pure white #FFFFFF background (peach round-head spiky-hair stickman interacting with literal props, objects, charts, or people from the dialogue)"
         if theme == "casual_stickman"
         else "Money Mechanics 2D editorial cartoon scene (45yo dark-navy-blazer owner, realistic business settings, machinery, contracts, close-up POV hands, varied wide/medium/close camera angles)"
     )
 
-    for s in range(0, len(shots), batch_sz):
+    def _run_batch(s: int) -> list[dict]:
         chunk = [{"id": x["id"], "text": x["text"]} for x in shots[s : s + batch_sz]]
         prompt = f"""You are storyboarding a high-retention documentary titled "{title}" where the visual changes EVERY 5 seconds directly matching the spoken dialogue.
 Visual style: {style_hint}.
@@ -219,17 +219,32 @@ Return JSON array ONLY:
     "accent": "green"
   }}
 ]"""
-        try:
-            raw = call_gemini(api_key, prompt, json_mode=True)
-            arr = parse_json_lenient(raw)
-            if isinstance(arr, dict):
-                arr = arr.get("shots") or arr.get("beats") or []
-            for item in arr:
-                if isinstance(item, dict) and "id" in item:
-                    enriched[int(item["id"])] = item
-            time.sleep(0.4)
-        except Exception as e:
-            print(f"[shots-ai] Batch {s} note ({e}); using literal dialogue fallback.")
+        raw = call_gemini(api_key, prompt, json_mode=True)
+        arr = parse_json_lenient(raw)
+        if isinstance(arr, dict):
+            arr = arr.get("shots") or arr.get("beats") or []
+        return [item for item in arr if isinstance(item, dict) and "id" in item]
+
+    # Probe Batch 0 first to lock the fastest working Gemini model (or fail fast if quota is 0)
+    try:
+        for item in _run_batch(0):
+            enriched[int(item["id"])] = item
+    except Exception as e:
+        print(f"[shots-ai] Gemini text unavailable ({e}); using fast literal dialogue prompts.")
+        return []
+
+    starts = list(range(batch_sz, len(shots), batch_sz))
+    if starts:
+        print(f"[shots-ai] Planning {len(starts)} remaining prompt batch(es) in parallel...")
+        with ThreadPoolExecutor(max_workers=4) as ex:
+            futs = {ex.submit(_run_batch, s): s for s in starts}
+            for fut in as_completed(futs):
+                s = futs[fut]
+                try:
+                    for item in fut.result():
+                        enriched[int(item["id"])] = item
+                except Exception as e:
+                    print(f"[shots-ai] Batch {s} note ({e}); using literal dialogue fallback.")
     return [enriched.get(x["id"], {}) for x in shots]
 
 

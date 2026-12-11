@@ -99,10 +99,20 @@ def load_brand_context(root: Path) -> str:
     return "\n\n".join(parts)
 
 
-def call_gemini(api_key: str, prompt: str, model: str = "", json_mode: bool = True) -> str:
-    models = discover_text_models(api_key)
+_LOCKED_MODEL: str | None = None
+_DEAD_MODELS: set[str] = set()
+
+
+def call_gemini(api_key: str, prompt: str, model: str = "", json_mode: bool = True, max_models: int = 5, retries: int = 2) -> str:
+    global _LOCKED_MODEL
+    models = [m for m in discover_text_models(api_key) if m not in _DEAD_MODELS]
+    if not models:
+        models = [m for m in discover_text_models(api_key)]
     if model and model in models:
         models = [model] + [m for m in models if m != model]
+    elif _LOCKED_MODEL and _LOCKED_MODEL in models:
+        models = [_LOCKED_MODEL] + [m for m in models if m != _LOCKED_MODEL]
+    models = models[:max_models]
 
     payload: dict[str, Any] = {
         "contents": [{"parts": [{"text": prompt}]}],
@@ -120,31 +130,37 @@ def call_gemini(api_key: str, prompt: str, model: str = "", json_mode: bool = Tr
 
     for m in models:
         url = GEMINI_ENDPOINT.format(model=m, key=key_q)
-        for attempt in range(4):
+        for attempt in range(retries):
             req = urllib.request.Request(url, data=data, headers={"Content-Type": "application/json"}, method="POST")
             try:
-                with urllib.request.urlopen(req, timeout=180) as resp:
+                with urllib.request.urlopen(req, timeout=60) as resp:
                     body = json.loads(resp.read().decode("utf-8"))
                 candidates = body.get("candidates", [])
                 if not candidates:
                     raise RuntimeError(f"Empty Gemini response ({m}): {body}")
                 text = "".join(p.get("text", "") for p in candidates[0]["content"]["parts"])
+                _LOCKED_MODEL = m
                 return text.strip()
             except urllib.error.HTTPError as e:
                 err_body = e.read().decode("utf-8", errors="ignore")
                 last_err = RuntimeError(f"HTTP {e.code} on {m}: {err_body[:400]}")
+                if e.code == 429 and ("limit: 0" in err_body or "RESOURCE_EXHAUSTED" in err_body):
+                    print(f"[gemini] {m} quota exhausted (429), skipping to next model...")
+                    _DEAD_MODELS.add(m)
+                    break
                 if e.code in (429, 500, 503):
-                    wait = min(60, 8 * (attempt + 1))
-                    print(f"[gemini] {m} returned {e.code}, retry {attempt+1}/4 after {wait}s...")
+                    wait = min(15, 4 * (attempt + 1))
+                    print(f"[gemini] {m} returned {e.code}, retry {attempt+1}/{retries} after {wait}s...")
                     time.sleep(wait)
                     continue
-                if e.code in (400, 404):
+                if e.code in (400, 403, 404):
                     print(f"[gemini] {m} unavailable ({e.code}), trying next model...")
+                    _DEAD_MODELS.add(m)
                     break
                 raise last_err
             except Exception as e:
                 last_err = e
-                time.sleep(4 * (attempt + 1))
+                time.sleep(2 * (attempt + 1))
     raise RuntimeError(f"Gemini failed across models: {last_err}")
 
 
