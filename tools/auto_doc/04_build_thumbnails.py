@@ -24,7 +24,8 @@ _gs = importlib.import_module("01_generate_script")
 call_gemini = _gs.call_gemini
 parse_json_lenient = _gs.parse_json_lenient
 _ps = importlib.import_module("02b_plan_shots")
-_discover_gemini_image_models = _ps._discover_gemini_image_models
+_discover_gemini_image_endpoints = _ps._discover_gemini_image_endpoints
+_call_single_image = _ps._call_single_image
 
 GEN_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={key}"
 
@@ -130,31 +131,13 @@ Return valid JSON ONLY:
 def generate_hdr_image(prompt: str, out_png: Path, api_key: str) -> Path | None:
     if not api_key or not prompt:
         return None
-    flash_img, _ = _discover_gemini_image_models(api_key)
+    endpoints = _discover_gemini_image_endpoints(api_key)
     key_q = urllib.parse.quote(api_key.strip(), safe="")
-    for gm in flash_img:
-        try:
-            body = {
-                "contents": [{"parts": [{"text": prompt}]}],
-                "generationConfig": {"responseModalities": ["IMAGE"]},
-            }
-            req = urllib.request.Request(
-                GEN_URL.format(model=gm, key=key_q),
-                data=json.dumps(body).encode("utf-8"),
-                headers={"Content-Type": "application/json"},
-                method="POST",
-            )
-            with urllib.request.urlopen(req, timeout=40) as r:
-                res = json.loads(r.read().decode("utf-8"))
-            parts = res.get("candidates", [{}])[0].get("content", {}).get("parts", [])
-            inline = next((p["inlineData"] for p in parts if "inlineData" in p), None)
-            if inline and inline.get("data"):
-                raw_img = base64.b64decode(inline["data"])
-                if len(raw_img) > 8000:
-                    out_png.write_bytes(raw_img)
-                    return out_png
-        except Exception:
-            continue
+    for ep in endpoints:
+        raw_img, _ = _call_single_image(ep, prompt, key_q)
+        if raw_img:
+            out_png.write_bytes(raw_img)
+            return out_png
     return None
 
 

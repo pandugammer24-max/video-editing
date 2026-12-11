@@ -39,9 +39,9 @@ on:
         default: ""
         type: string
       cut_pace_seconds:
-        description: "Visual Change Speed (har kitne seconds mein visual change ho — 2.5 ya 3.5 best)"
+        description: "Visual Change Speed (har kitne seconds mein visual change ho — 5.0 recommended)"
         required: true
-        default: "3.0"
+        default: "5.0"
         type: string
       style_theme:
         description: "Visual Style Theme (Casual Finance Stickman ya Dark Editorial)"
@@ -254,14 +254,15 @@ jobs:
             curl -sSL "https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js" -o assets/vendor/gsap.min.js
           fi
 
-      - name: Plan 3-4s Shots & Generate 2D Cartoon Illustrations
+      - name: Plan 5s Dialogue Shots & Generate 1 Unique Gemini Image per Shot
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           python tools/auto_doc/02b_plan_shots.py \
             --work-dir work \
             --pace "${{ inputs.cut_pace_seconds }}" \
-            --max-art 48
+            --theme "${{ inputs.style_theme }}" \
+            --max-art 300
 
       - name: Build Rapid-Cut 2D Chapters, Captions & Carved Audio
         run: |

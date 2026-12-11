@@ -212,8 +212,11 @@ def build_stickman_chapter_html(
     shots_in_ch: list[dict],
     width: int,
     height: int,
-) -> tuple[str, list[dict]]:
-    """Render a Casual Finance (@CasuallyFinance) pure-white 2D stickman + highlights chapter."""
+    has_art_dir: bool = False,
+) -> tuple[str, list[dict], set[str]]:
+    """Render a Casual Finance (@CasuallyFinance) pure-white 2D stickman chapter.
+    Prioritizes unique AI-generated 16:9 stickman artwork per 5s beat when available.
+    """
     import html as _html
 
     cid = f"ch{ch_sb['index']:02d}"
@@ -225,6 +228,7 @@ def build_stickman_chapter_html(
     sfx_events: list[dict] = [{"t": round(ch_start + 0.05, 2), "kind": "whoosh"}]
     anim_js = [f'tl.fromTo("#{cid}-prog", {{ scaleX: 0 }}, {{ scaleX: 1, duration: {ch_dur:.2f}, ease: "none" }}, 0);']
     shot_divs: list[str] = []
+    used_art: set[str] = set()
     prev_sid = None
     last_whoosh_abs = ch_start
 
@@ -234,21 +238,57 @@ def build_stickman_chapter_html(
         sd = round(max(0.8, s1 - s0), 3)
         sid = f"{cid}_sm{si}"
 
-        mode = _pick_stickman_mode(sh, si)
         txt_raw = str(sh.get("text", "")).strip()
-        hero = _html.escape(str(sh.get("hero", "KEY DATA"))[:28])
-        tag = _html.escape(str(sh.get("tag", "DATA CHECK"))[:20])
+        hero_raw = str(sh.get("hero", "")).strip()
+        hero = _html.escape(hero_raw[:24])
+        tag = _html.escape(str(sh.get("tag", ""))[:18])
         accent = sh.get("accent", "green")
         is_red = accent == "red"
         hi_col = "#FCA5A5" if is_red else "#FDE047"
         box_col = "#DC2626" if is_red else "#16A34A"
+        art_file = str(sh.get("art_file", "")) if has_art_dir else ""
 
         if prev_sid:
             anim_js.append(f'tl.set("#{prev_sid}", {{ opacity: 0, visibility: "hidden" }}, {s0:.3f});')
         anim_js.append(f'tl.set("#{sid}", {{ visibility: "visible", opacity: 1 }}, {s0:.3f});')
-        anim_js.append(f'tl.fromTo("#{sid}", {{ scale: 0.985, opacity: 0.35 }}, {{ scale: 1.0, opacity: 1, duration: 0.18, ease: "power2.out" }}, {s0:.3f});')
 
         abs_t = round(ch_start + s0, 2)
+        if art_file:
+            used_art.add(art_file)
+            safe_u = _html.escape(art_file, quote=True)
+            # Dynamic varied camera moves so every 5s bespoke illustration feels alive
+            moves = [
+                f'tl.fromTo("#{sid}-img", {{ scale: 1.0, x: 0 }}, {{ scale: 1.09, x: {int(-18*scale)}, duration: {sd:.3f}, ease: "none" }}, {s0:.3f});',
+                f'tl.fromTo("#{sid}-img", {{ scale: 1.09, x: {int(16*scale)} }}, {{ scale: 1.0, x: 0, duration: {sd:.3f}, ease: "none" }}, {s0:.3f});',
+                f'tl.fromTo("#{sid}-img", {{ scale: 1.04, y: {int(-10*scale)} }}, {{ scale: 1.11, y: {int(10*scale)}, duration: {sd:.3f}, ease: "none" }}, {s0:.3f});',
+                f'tl.fromTo("#{sid}-img", {{ scale: 1.02, x: {int(-14*scale)} }}, {{ scale: 1.08, x: {int(14*scale)}, duration: {sd:.3f}, ease: "none" }}, {s0:.3f});',
+            ]
+            anim_js.append(f'tl.fromTo("#{sid}", {{ opacity: 0.2, x: {int((38 if si%2==0 else -38)*scale)} }}, {{ opacity: 1, x: 0, duration: 0.22, ease: "power2.out" }}, {s0:.3f});')
+            anim_js.append(moves[si % len(moves)])
+            badge_html = ""
+            if hero:
+                anim_js.append(f'tl.fromTo("#{sid}-badge", {{ scale: 0.8, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.28, ease: "back.out(1.6)" }}, {s0 + 0.35:.3f});')
+                sfx_events.append({"t": round(abs_t + 0.35, 2), "kind": "pop" if is_red else "ding"})
+                tag_span = f'<div class="btag" style="color:{box_col};">{tag}</div>' if tag else ""
+                badge_html = f'<div id="{sid}-badge" class="wb-float-badge" style="border-left:6px solid {box_col}; background:{hi_col};">{tag_span}<div class="bval">{hero}</div></div>'
+            elif abs_t - last_whoosh_abs >= 3.5:
+                sfx_events.append({"t": abs_t, "kind": "whoosh"})
+                last_whoosh_abs = abs_t
+
+            body = f'<div id="{sid}-img" class="wb-art-bg" style="background-image:url(\'../assets/art/{safe_u}\');" data-layout-ignore="true"></div>{badge_html}'
+            shot_divs.append(f'<div id="{sid}" class="shot-layer" data-layout-allow-overflow="true">{body}</div>')
+            prev_sid = sid
+            continue
+
+        # Offline SVG fallback path when no AI image generated
+        mode = _pick_stickman_mode(sh, si)
+        if not hero:
+            hero = _html.escape(" ".join(txt_raw.split()[:3]).upper()[:24] or "KEY POINT")
+        if not tag:
+            tag = "DATA CHECK"
+
+        anim_js.append(f'tl.fromTo("#{sid}", {{ scale: 0.985, opacity: 0.35 }}, {{ scale: 1.0, opacity: 1, duration: 0.18, ease: "power2.out" }}, {s0:.3f});')
+
         if mode in ("yellow_marker_slam", "whiteboard_curve_stickman"):
             sfx_events.append({"t": abs_t, "kind": "pop" if is_red else "ding"})
         elif mode == "ctrlf_report_stickman":
@@ -388,6 +428,10 @@ def build_stickman_chapter_html(
   html, body {{ width: {width}px; height: {height}px; overflow: hidden; background: #FFFFFF; color: #111111; font-family: 'Inter', sans-serif; }}
   .stage {{ position: relative; width: {width}px; height: {height}px; overflow: hidden; background: #FFFFFF; }}
   .shot-layer {{ position: absolute; inset: 0; opacity: 0; visibility: hidden; overflow: hidden; background: #FFFFFF; }}
+  .wb-art-bg {{ position: absolute; inset: 0; width: 100%; height: 100%; background-size: cover; background-position: center; }}
+  .wb-float-badge {{ position: absolute; left: {int(48*scale)}px; top: {int(44*scale)}px; padding: {int(10*scale)}px {int(20*scale)}px; border-radius: {int(10*scale)}px; box-shadow: 0 {int(10*scale)}px {int(26*scale)}px rgba(0,0,0,0.18); z-index: 8; }}
+  .btag {{ font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: {int(19*scale)}px; letter-spacing: 1px; }}
+  .bval {{ font-family: 'Montserrat', sans-serif; font-weight: 900; font-size: {int(38*scale)}px; color: #111111; line-height: 1.05; }}
   .left-char-ov {{ position: absolute; left: {int(46*scale)}px; bottom: {int(108*scale)}px; width: {int(440*scale)}px; height: {int(440*scale)}px; z-index: 6; pointer-events: none; }}
   .left-char-sm {{ position: absolute; left: {int(44*scale)}px; bottom: {int(110*scale)}px; width: {int(320*scale)}px; height: {int(410*scale)}px; z-index: 5; }}
   .char-ov, .full-svg, .trend-wb {{ width: 100%; height: 100%; display: block; }}
@@ -429,5 +473,5 @@ def build_stickman_chapter_html(
 }})();
 </script>
 </body></html>"""
-    return doc, sfx_events
+    return doc, sfx_events, used_art
 

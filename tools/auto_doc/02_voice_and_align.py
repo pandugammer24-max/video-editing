@@ -301,14 +301,22 @@ def run_whisper(voice_wav: Path) -> list[dict]:
     print("[whisper] Transcribing tight voiceover...")
     model = WhisperModel("small.en", device="cpu", compute_type="int8")
     segments, _ = model.transcribe(audio_np, word_timestamps=True, condition_on_previous_text=False)
-    words = []
+    raw_words = []
     for seg in segments:
         if seg.words:
             for w in seg.words:
                 txt = w.word.strip()
                 if txt:
-                    words.append({"w": txt, "t0": round(w.start, 3), "t1": round(w.end, 3)})
-    return words
+                    raw_words.append({"w": txt, "t0": round(w.start, 3), "t1": round(w.end, 3)})
+    # Merge punctuation/number continuations (e.g. "$45" + ",000", "take" + "-home")
+    merged: list[dict] = []
+    for item in raw_words:
+        if merged and re.match(r"^(?:[,.]\d+|[,.?!%]+|-[a-zA-Z0-9]+|'[a-zA-Z]+)$", item["w"]):
+            merged[-1]["w"] += item["w"]
+            merged[-1]["t1"] = max(merged[-1]["t1"], item["t1"])
+        else:
+            merged.append(item)
+    return merged
 
 
 def transcribe_and_align(voice_wav: Path, chap_meta: list[dict], raw_total: float, tight_total: float) -> tuple[list[dict], list[dict]]:

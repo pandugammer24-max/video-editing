@@ -6,3 +6,6 @@ rendered/
 collected_parts/
 dl/
 .env
+/*.mp4
+youtube_seo_description.txt
+thumbnails_ready/

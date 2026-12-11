@@ -195,18 +195,24 @@ def build_chapter_html(
             sfx_events.append({"t": abs_t, "kind": "whoosh"})
             last_whoosh_abs = abs_t
 
+        hero_pill = ""
+        if hero and art_file:
+            anim_js.append(f'tl.fromTo("#{sid}-pill", {{ scale: 0.85, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.28, ease: "back.out(1.5)" }}, {s0 + 0.35:.3f});')
+            tag_el = f'<span class="ptag" style="color:{col}; font-size:{int(19*scale)}px;">{tag}</span>' if tag else ""
+            hero_pill = f'<div id="{sid}-pill" class="corner-pill" style="border-left: 5px solid {col};">{tag_el}<span class="psub" style="font-size:{int(26*scale)}px;">{hero}</span></div>'
+
         inner = ""
         if stype == "ai_wide_pan" and art_file:
             bg = _render_backdrop(art_file, sid, fb_svg, blur=False)
             drift_x = -24 if si % 2 == 0 else 24
             anim_js.append(f'tl.fromTo("#{sid}-img", {{ scale: 1.01, x: 0 }}, {{ scale: 1.12, x: {int(drift_x*scale)}, duration: {sd:.3f}, ease: "none" }}, {s0:.3f});')
-            inner = f'{bg}<div class="vignette" data-layout-ignore="true"></div>'
+            inner = f'{bg}<div class="vignette" data-layout-ignore="true"></div>{hero_pill}'
 
         elif stype == "ai_punch_crop" and art_file:
             bg = _render_backdrop(art_file, sid, fb_svg, blur=False)
             ox = -38 if si % 2 == 0 else 38
             anim_js.append(f'tl.fromTo("#{sid}-img", {{ scale: 1.24, x: {int(ox*scale)}, y: {int(-14*scale)} }}, {{ scale: 1.38, x: {int(-ox*scale)}, y: {int(12*scale)}, duration: {sd:.3f}, ease: "none" }}, {s0:.3f});')
-            inner = f'{bg}<div class="vignette" data-layout-ignore="true"></div>'
+            inner = f'{bg}<div class="vignette" data-layout-ignore="true"></div>{hero_pill}'
 
         elif stype in ("owner_spotlight", "ai_wide_pan", "ai_punch_crop"):
             preset_name = str(sh.get("svg_preset") or fallback_preset)
@@ -663,8 +669,7 @@ def main() -> None:
         ch_shots = [s for s in all_shots if float(s["end"]) > ch_s + 0.05 and float(s["start"]) < ch_e - 0.05]
 
         if args.theme == "casual_stickman":
-            ch_html, evs = build_stickman_chapter_html(ch, ct, ch_shots, width, height)
-            used_art = set()
+            ch_html, evs, used_art = build_stickman_chapter_html(ch, ct, ch_shots, width, height, has_art_dir)
         else:
             ch_html, evs, used_art = build_chapter_html(ch, ct, ch_shots, width, height, has_art_dir)
         sfx_all.extend(evs)
