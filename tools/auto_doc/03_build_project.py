@@ -515,29 +515,53 @@ def build_chapter_html(
 
 
 def build_master_audio(voice_wav: Path, bgm_src: Path, sfx_dir: Path, sfx_events: list[dict], out_wav: Path, total_dur: float) -> None:
-    """Loop BGM, sidechain duck under VO cleanly via FFmpeg, and overlay spaced SFX."""
+    """Loop silence-trimmed BGM, gently duck under VO (-27 dB bed), and overlay crisp normalized SFX."""
     clean_sfx = []
     last_t = -9.0
     for ev in sorted(sfx_events, key=lambda x: x["t"]):
         if ev["t"] - last_t >= 0.55 and ev["t"] < total_dur - 1.0:
             clean_sfx.append(ev)
             last_t = ev["t"]
-    clean_sfx = clean_sfx[:90]
+    clean_sfx = clean_sfx[:110]
+
+    # Trim dead intro/tail silence from BGM so loops have zero 4-second quiet gaps
+    bgm_clean = out_wav.with_name("bgm_clean.wav")
+    subprocess.run([
+        "ffmpeg", "-y", "-i", str(bgm_src),
+        "-af", "silenceremove=start_periods=1:start_silence=0.05:start_threshold=-38dB,areverse,silenceremove=start_periods=1:start_silence=0.05:start_threshold=-38dB,areverse,aresample=48000,aformat=channel_layouts=stereo",
+        "-c:a", "pcm_s16le", str(bgm_clean),
+    ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     bgm_ducked = out_wav.with_name("bgm_ducked.wav")
     subprocess.run([
         "ffmpeg", "-y",
-        "-stream_loop", "-1", "-i", str(bgm_src),
+        "-stream_loop", "-1", "-i", str(bgm_clean),
         "-i", str(voice_wav),
         "-filter_complex",
-        f"[0:a]atrim=0:{total_dur:.2f},aresample=48000,aformat=channel_layouts=stereo,volume=-16dB,afade=t=in:st=0:d=0.6,afade=t=out:st={max(0.5, total_dur-1.8):.2f}:d=1.8[bg];"
-        "[1:a]aresample=48000,aformat=channel_layouts=stereo,asplit=2[vo_sc][vo_main];"
-        "[bg][vo_sc]sidechaincompress=threshold=0.018:ratio=8:attack=25:release=380:makeup=1[bgd];"
+        f"[0:a]atrim=0:{total_dur:.2f},aresample=48000,aformat=channel_layouts=stereo,volume=-11dB,afade=t=in:st=0:d=0.5,afade=t=out:st={max(0.5, total_dur-1.8):.2f}:d=1.8[bg];"
+        "[1:a]aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-1.5:LRA=7,asplit=2[vo_sc][vo_main];"
+        "[bg][vo_sc]sidechaincompress=threshold=0.03:ratio=2.2:attack=35:release=420:makeup=1[bgd];"
         "[vo_main][bgd]amix=inputs=2:duration=longest:dropout_transition=0:normalize=0[out]",
         "-map", "[out]", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(bgm_ducked),
     ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    if not clean_sfx:
+    # Pre-trim silent lead & normalize each unique SFX once so ding/pop/click/typing hit crisply
+    norm_sfx_dir = out_wav.with_name("sfx_norm")
+    norm_sfx_dir.mkdir(parents=True, exist_ok=True)
+    sfx_ready: dict[str, Path] = {}
+    for kind in sorted({ev["kind"] for ev in clean_sfx}):
+        raw_sf = sfx_dir / f"{kind}.mp3"
+        if not raw_sf.exists():
+            continue
+        norm_sf = norm_sfx_dir / f"{kind}.wav"
+        subprocess.run([
+            "ffmpeg", "-y", "-i", str(raw_sf),
+            "-af", "silenceremove=start_periods=1:start_silence=0.01:start_threshold=-38dB,aresample=48000,aformat=channel_layouts=stereo,loudnorm=I=-14:TP=-2:LRA=11",
+            "-c:a", "pcm_s16le", str(norm_sf),
+        ], check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        sfx_ready[kind] = norm_sf
+
+    if not clean_sfx or not sfx_ready:
         shutil.copy2(bgm_ducked, out_wav)
         return
 
@@ -546,13 +570,14 @@ def build_master_audio(voice_wav: Path, bgm_src: Path, sfx_dir: Path, sfx_events
     mix_labels = ["[0:a]"]
     valid_idx = 1
     for ev in clean_sfx:
-        sf_path = sfx_dir / f"{ev['kind']}.mp3"
-        if not sf_path.exists():
+        sf_path = sfx_ready.get(ev["kind"])
+        if not sf_path:
             continue
         cmd.extend(["-i", str(sf_path)])
         delay_ms = int(ev["t"] * 1000)
         lbl = f"[s{valid_idx}]"
-        filters.append(f"[{valid_idx}:a]aresample=48000,aformat=channel_layouts=stereo,volume=0.14,adelay={delay_ms}|{delay_ms}{lbl}")
+        vol = "0.55" if ev["kind"] in ("whoosh", "ding", "pop") else "0.42"
+        filters.append(f"[{valid_idx}:a]volume={vol},adelay={delay_ms}|{delay_ms}{lbl}")
         mix_labels.append(lbl)
         valid_idx += 1
 
@@ -560,10 +585,10 @@ def build_master_audio(voice_wav: Path, bgm_src: Path, sfx_dir: Path, sfx_events
         shutil.copy2(bgm_ducked, out_wav)
         return
 
-    filters.append(f"{''.join(mix_labels)}amix=inputs={valid_idx}:duration=first:normalize=0,loudnorm=I=-14:TP=-1.2:LRA=7[final]")
+    filters.append(f"{''.join(mix_labels)}amix=inputs={valid_idx}:duration=first:normalize=0,alimiter=limit=0.95[final]")
     cmd.extend(["-filter_complex", ";".join(filters), "-map", "[final]", "-c:a", "pcm_s16le", "-ar", "48000", "-ac", "2", str(out_wav)])
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    print(f"[audio] Master audio ready ({len(clean_sfx)} SFX cues, carved BGM + VO) -> {out_wav}")
+    print(f"[audio] Master audio ready ({len(clean_sfx)} crisp SFX cues + audible BGM + VO) -> {out_wav}")
 
 
 def main() -> None:
