@@ -162,7 +162,7 @@ jobs:
           fi
 
           if [ "$VMODE" = "uploaded_in_inputs" ]; then
-            VOICE_FILE=$(find inputs -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.aac" -o -iname "*.flac" -o -iname "*.ogg" \) | head -n 1 || true)
+            VOICE_FILE=$(find inputs -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.aac" -o -iname "*.flac" -o -iname "*.ogg" -o -iname "*.opus" -o -iname "*.webm" \) | head -n 1 || true)
             if [ -z "$VOICE_FILE" ]; then
               echo "::error::inputs/ folder mein koi voice file (.mp3/.wav/.m4a) nahi mili!"
               exit 1
