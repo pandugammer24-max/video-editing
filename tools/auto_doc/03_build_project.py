@@ -145,16 +145,18 @@ def build_chapter_html(
 
     slot_count = max(1, len(beats))
     prev_loc = -6.0
+    prev_card_id = None
+    prev_hold_end = None
     for bi, beat in enumerate(beats):
         headline_txt = str(beat.get("headline", "")).strip()
         if not headline_txt and not beat.get("bar_compare"):
             continue
         fallback = ch_start + (ch_dur * bi / slot_count) + 0.6
         t_abs = find_phrase_time(words, beat.get("cue_phrase", ""), ch_start, ch_end, fallback)
-        t_loc = round(max(0.4, min(ch_dur - 4.2, t_abs - ch_start)), 2)
-        if bi > 0 and t_loc - prev_loc < 5.2:
-            t_loc = round(min(ch_dur - 3.6, prev_loc + 5.6), 2)
-        if t_loc >= ch_dur - 1.8:
+        t_loc = round(max(0.4, min(ch_dur - 2.2, t_abs - ch_start)), 2)
+        if bi > 0 and t_loc - prev_loc < 3.0:
+            t_loc = round(min(ch_dur - 1.6, prev_loc + 3.2), 2)
+        if t_loc >= ch_dur - 1.0:
             continue
         prev_loc = t_loc
 
@@ -191,10 +193,21 @@ def build_chapter_html(
           {bars_html}
         </div>""")
 
-        hold_end = round(min(ch_dur - 0.35, t_loc + 4.4), 2)
-        anim_js.append(f'tl.fromTo("#{card_id}", {{ opacity: 0, y: 20 }}, {{ opacity: 1, y: 0, duration: 0.32, ease: "power2.out" }}, {t_loc:.2f});')
-        anim_js.append(f'tl.to("#{card_id}", {{ opacity: 0, y: -10, duration: 0.28, ease: "power2.in" }}, {hold_end:.2f});')
+        # Guarantee previous card hides cleanly BEFORE next card occupies the same grid slot
+        if prev_card_id and prev_hold_end is not None:
+            cutoff = round(min(prev_hold_end, t_loc - 0.28), 2)
+            anim_js.append(f'tl.to("#{prev_card_id}", {{ opacity: 0, y: -10, duration: 0.22, ease: "power2.in" }}, {cutoff:.2f});')
+            anim_js.append(f'tl.set("#{prev_card_id}", {{ visibility: "hidden" }}, {t_loc:.2f});')
+
+        anim_js.append(f'tl.set("#{card_id}", {{ visibility: "visible" }}, {t_loc:.2f});')
+        anim_js.append(f'tl.fromTo("#{card_id}", {{ opacity: 0, y: 20 }}, {{ opacity: 1, y: 0, duration: 0.3, ease: "power2.out" }}, {t_loc:.2f});')
+        prev_card_id = card_id
+        prev_hold_end = round(min(ch_dur - 0.35, t_loc + 4.4), 2)
         sfx_events.append({"t": round(ch_start + t_loc, 2), "kind": "pop" if accent == "red" else "ding"})
+
+    if prev_card_id and prev_hold_end is not None:
+        anim_js.append(f'tl.to("#{prev_card_id}", {{ opacity: 0, y: -10, duration: 0.25, ease: "power2.in" }}, {prev_hold_end:.2f});')
+        anim_js.append(f'tl.set("#{prev_card_id}", {{ visibility: "hidden" }}, {min(ch_dur - 0.05, prev_hold_end + 0.26):.2f});')
 
     status = html.escape(ch_sb.get("scenario_status", "HYPOTHETICAL"))
     # Show tiny non-intrusive badge briefly only on DOCUMENTED CASE segments (zero permanent clutter)
@@ -231,7 +244,7 @@ def build_chapter_html(
     width: {int(460*scale)}px; display: grid; z-index: 5; pointer-events: none;
   }}
   .kpi-card {{
-    grid-area: 1 / 1; opacity: 0; overflow: hidden;
+    grid-area: 1 / 1; opacity: 0; visibility: hidden; overflow: hidden;
     background: rgba(21, 25, 34, 0.94); border: 1px solid rgba(255,255,255,0.14);
     border-radius: {int(12*scale)}px; padding: {int(24*scale)}px;
     box-shadow: 0 18px 42px rgba(0,0,0,0.68);
@@ -269,9 +282,9 @@ def build_chapter_html(
 <body>
 <div id="root" data-composition-id="{cid}" data-start="0" data-duration="{ch_dur:.2f}" data-width="{width}" data-height="{height}" data-fps="30">
   <div class="stage">
-    <div class="grid"></div>
+    <div class="grid" data-layout-ignore="true"></div>
     <div id="{cid}-art" class="art-side" data-layout-allow-overflow="true">{svg_art}</div>
-    <div class="art-fade"></div>
+    <div class="art-fade" data-layout-ignore="true"></div>
     {status_html}
     <div class="hud-right">
       {"".join(cards_html)}
