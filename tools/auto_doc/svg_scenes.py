@@ -338,3 +338,32 @@ SCENE_REGISTRY = {
 def render_svg_scene(preset: str, uid: str = "sc") -> str:
     fn = SCENE_REGISTRY.get(preset, desk_audit)
     return fn(uid=uid)
+
+
+def animate_svg_scene_js(preset: str, uid: str, dur: float) -> list[str]:
+    """Return GSAP animation statements tailored to each scene's real SVG groups."""
+    lines: list[str] = []
+    cycles = max(1, int(round(dur / 4.0)))
+    cycle_d = round(dur / cycles, 2)
+
+    if preset == "balcony_owner":
+        lines.append(f'tl.fromTo("#{uid}-avatar", {{ y: 0 }}, {{ y: -6, duration: {cycle_d/2:.2f}, yoyo: true, repeat: {cycles*2-1}, ease: "sine.inOut" }}, 0);')
+        lines.append(f'tl.fromTo("#{uid}-tablet", {{ y: 0, rotation: 0 }}, {{ y: -5, rotation: 1.5, transformOrigin: "center", duration: {cycle_d/2:.2f}, yoyo: true, repeat: {cycles*2-1}, ease: "sine.inOut" }}, 0);')
+        lines.append(f'tl.fromTo("#{uid}-aura", {{ scale: 0.94, opacity: 0.65 }}, {{ scale: 1.08, opacity: 1.0, transformOrigin: "center", duration: {cycle_d/2:.2f}, yoyo: true, repeat: {cycles*2-1}, ease: "sine.inOut" }}, 0);')
+    elif preset == "desk_audit":
+        lines.append(f'tl.fromTo("#{uid}-avatar", {{ y: 4 }}, {{ y: -4, duration: {cycle_d/2:.2f}, yoyo: true, repeat: {cycles*2-1}, ease: "sine.inOut" }}, 0);')
+        lines.append(f'tl.fromTo("#{uid}-binder", {{ rotation: -2, y: 0 }}, {{ rotation: 2.5, y: -5, transformOrigin: "center", duration: {cycle_d/2:.2f}, yoyo: true, repeat: {cycles*2-1}, ease: "sine.inOut" }}, 0);')
+    elif preset == "cashflow_storefront":
+        lines.append(f'tl.fromTo("#{uid}-inflow", {{ x: -24, opacity: 0.45 }}, {{ x: 18, opacity: 1.0, duration: {cycle_d:.2f}, repeat: {cycles-1}, ease: "power1.inOut" }}, 0);')
+        lines.append(f'tl.fromTo("#{uid}-outflow", {{ x: -16, y: -6, opacity: 0.5 }}, {{ x: 24, y: 6, opacity: 1.0, duration: {cycle_d:.2f}, repeat: {cycles-1}, ease: "power1.inOut" }}, 0.3);')
+    elif preset == "topdown_invoices":
+        lines.append(f'tl.fromTo("#{uid}-paper", {{ x: 0, y: 0 }}, {{ x: -10, y: 8, duration: {cycle_d/2:.2f}, yoyo: true, repeat: {cycles*2-1}, ease: "sine.inOut" }}, 0);')
+        lines.append(f'tl.fromTo("#{uid}-hands", {{ y: 12 }}, {{ y: -6, duration: {cycle_d/2:.2f}, yoyo: true, repeat: {cycles*2-1}, ease: "sine.inOut" }}, 0);')
+    elif preset == "midnight_office":
+        lines.append(f'tl.fromTo("#{uid}-avatar", {{ y: 2, x: 0 }}, {{ y: -4, x: -4, duration: {cycle_d/2:.2f}, yoyo: true, repeat: {cycles*2-1}, ease: "sine.inOut" }}, 0);')
+        lines.append(f'tl.fromTo("#{uid}-clock", {{ scale: 0.98 }}, {{ scale: 1.04, transformOrigin: "center", duration: {cycle_d/2:.2f}, yoyo: true, repeat: {cycles*2-1}, ease: "sine.inOut" }}, 0);')
+    elif preset == "sober_portrait":
+        lines.append(f'tl.fromTo("#{uid}-avatar", {{ scale: 0.99, y: 4 }}, {{ scale: 1.03, y: -3, transformOrigin: "center bottom", duration: {dur:.2f}, ease: "none" }}, 0);')
+    elif preset == "institutional_firms":
+        lines.append(f'tl.fromTo("#{uid}-bldg", {{ scale: 0.97, y: 6 }}, {{ scale: 1.03, y: -4, transformOrigin: "center bottom", duration: {dur:.2f}, ease: "none" }}, 0);')
+    return lines

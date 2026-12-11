@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from pathlib import Path
 
-from svg_scenes import render_svg_scene
+from svg_scenes import animate_svg_scene_js, render_svg_scene
 
 
 def find_phrase_time(words: list[dict], phrase: str, ch_start: float, ch_end: float, fallback: float) -> float:
@@ -134,22 +134,28 @@ def build_chapter_html(
     scale = width / 1280.0
     preset = ch_sb.get("svg_preset", "desk_audit")
     svg_art = render_svg_scene(preset, uid=cid)
-    beats = ch_sb.get("beats") or [{"cue_phrase": "", "tag": ch_sb.get("chapter_label", ""), "headline": ch_sb.get("chapter_label", ""), "subline": "", "accent": "green"}]
+    beats = ch_sb.get("beats") or []
 
-    # Guarantee beats happen at least every <= 4.2s across the chapter (respecting max_hold: 4.5s)
+    # Fullscreen 2D animated scene first; only pop concise number/comparison beats when needed
     sfx_events = [{"t": round(ch_start + 0.05, 2), "kind": "whoosh"}]
     cards_html = []
     anim_js = [f'tl.fromTo("#{cid}-prog", {{ scaleX: 0 }}, {{ scaleX: 1, duration: {ch_dur:.2f}, ease: "none" }}, 0);']
-    anim_js.append(f'tl.fromTo("#{cid}-art", {{ scale: 1.0, x: 0 }}, {{ scale: 1.045, x: 14, duration: {ch_dur:.2f}, ease: "none" }}, 0);')
+    anim_js.append(f'tl.fromTo("#{cid}-art", {{ scale: 1.0, x: 0 }}, {{ scale: 1.05, x: -12, duration: {ch_dur:.2f}, ease: "none" }}, 0);')
+    anim_js.extend(animate_svg_scene_js(preset, cid, ch_dur))
 
-    slot_count = len(beats)
-    prev_loc = -5.0
+    slot_count = max(1, len(beats))
+    prev_loc = -6.0
     for bi, beat in enumerate(beats):
-        fallback = ch_start + (ch_dur * bi / max(1, slot_count)) + 0.4
+        headline_txt = str(beat.get("headline", "")).strip()
+        if not headline_txt and not beat.get("bar_compare"):
+            continue
+        fallback = ch_start + (ch_dur * bi / slot_count) + 0.6
         t_abs = find_phrase_time(words, beat.get("cue_phrase", ""), ch_start, ch_end, fallback)
-        t_loc = round(max(0.25, min(ch_dur - 1.5, t_abs - ch_start)), 2)
-        if bi > 0 and t_loc - prev_loc < 3.2:
-            t_loc = round(min(ch_dur - 1.2, prev_loc + 3.4), 2)
+        t_loc = round(max(0.4, min(ch_dur - 4.2, t_abs - ch_start)), 2)
+        if bi > 0 and t_loc - prev_loc < 5.2:
+            t_loc = round(min(ch_dur - 3.6, prev_loc + 5.6), 2)
+        if t_loc >= ch_dur - 1.8:
+            continue
         prev_loc = t_loc
 
         accent = beat.get("accent", "green")
@@ -174,24 +180,29 @@ def build_chapter_html(
                 )
             bars_html = f'<div class="bars-wrap">{"".join(rows)}</div>'
 
+        tag_txt = html.escape(str(beat.get("tag", "")).strip()[:28])
+        tag_html = f'<div class="pill" style="color:{col}; border-color:{col};">{tag_txt}</div>' if tag_txt else ""
+
         cards_html.append(f"""
         <div id="{card_id}" class="kpi-card" style="border-left: 5px solid {col};">
-          <div class="pill" style="color:{col}; border-color:{col};">{html.escape(str(beat.get("tag", "")))}</div>
+          {tag_html}
           {strike_html}
-          <div class="headline">{html.escape(str(beat.get("headline", "")))}</div>
-          <div class="subline">{html.escape(str(beat.get("subline", "")))}</div>
+          <div class="headline">{html.escape(headline_txt)}</div>
           {bars_html}
         </div>""")
 
-        # Keep visible cleanly, max 2 cards stacked or replace cleanly so zero overlap
-        if bi >= 2:
-            hide_prev = f"{cid}_card_{bi-2}"
-            anim_js.append(f'tl.to("#{hide_prev}", {{ opacity: 0, height: 0, margin: 0, padding: 0, duration: 0.22 }}, {max(0.0, t_loc - 0.1):.2f});')
+        hold_end = round(min(ch_dur - 0.35, t_loc + 4.4), 2)
         anim_js.append(f'tl.fromTo("#{card_id}", {{ opacity: 0, y: 20 }}, {{ opacity: 1, y: 0, duration: 0.32, ease: "power2.out" }}, {t_loc:.2f});')
+        anim_js.append(f'tl.to("#{card_id}", {{ opacity: 0, y: -10, duration: 0.28, ease: "power2.in" }}, {hold_end:.2f});')
         sfx_events.append({"t": round(ch_start + t_loc, 2), "kind": "pop" if accent == "red" else "ding"})
 
     status = html.escape(ch_sb.get("scenario_status", "HYPOTHETICAL"))
-    label = html.escape(ch_sb.get("chapter_label", f"CHAPTER {ch_sb['index']:02d}"))
+    # Show tiny non-intrusive badge briefly only on DOCUMENTED CASE segments (zero permanent clutter)
+    status_html = ""
+    if "DOCUMENTED" in status.upper():
+        status_html = f'<div id="{cid}-badge" class="doc-badge" data-layout-ignore="true">{status}</div>'
+        anim_js.append(f'tl.fromTo("#{cid}-badge", {{ opacity: 0 }}, {{ opacity: 0.9, duration: 0.3 }}, 0.3);')
+        anim_js.append(f'tl.to("#{cid}-badge", {{ opacity: 0, duration: 0.3 }}, {min(3.5, ch_dur - 0.5):.2f});')
 
     doc = f"""<!doctype html>
 <html lang="en"><head><meta charset="UTF-8" />
@@ -206,34 +217,30 @@ def build_chapter_html(
   .stage {{ position: relative; width: {width}px; height: {height}px; overflow: hidden; transform-origin: top left; }}
   .grid {{
     position: absolute; inset: 0;
-    background-image: linear-gradient(rgba(255,255,255,0.03) 1px, transparent 1px),
-                      linear-gradient(90deg, rgba(255,255,255,0.03) 1px, transparent 1px);
+    background-image: linear-gradient(rgba(255,255,255,0.025) 1px, transparent 1px),
+                      linear-gradient(90deg, rgba(255,255,255,0.025) 1px, transparent 1px);
     background-size: {int(48*scale)}px {int(48*scale)}px;
   }}
-  .art-side {{ position: absolute; left: 0; top: 0; width: 58%; height: 100%; overflow: hidden; }}
+  .art-side {{ position: absolute; left: 0; top: 0; width: 78%; height: 100%; overflow: hidden; }}
   .art-fade {{
-    position: absolute; left: 0; top: 0; width: 65%; height: 100%;
-    background: linear-gradient(90deg, rgba(14,16,20,0) 55%, #0E1014 96%);
+    position: absolute; inset: 0;
+    background: linear-gradient(90deg, rgba(14,16,20,0) 48%, rgba(14,16,20,0.86) 82%, #0E1014 100%);
   }}
   .hud-right {{
-    position: absolute; right: {int(58*scale)}px; top: {int(56*scale)}px;
-    width: {int(520*scale)}px; display: flex; flex-direction: column; gap: {int(18*scale)}px; z-index: 5;
-  }}
-  .meta-row {{ display: flex; justify-content: space-between; align-items: center; }}
-  .chap-lbl {{
-    font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: {int(19*scale)}px;
-    letter-spacing: 2px; color: #94A3B8; text-transform: uppercase;
-  }}
-  .status-badge {{
-    font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: {int(16*scale)}px;
-    padding: 4px 10px; border-radius: 5px; background: rgba(255,255,255,0.08);
-    border: 1px solid rgba(255,255,255,0.18); color: #CBD5E1;
+    position: absolute; right: {int(64*scale)}px; top: 50%; transform: translateY(-54%);
+    width: {int(460*scale)}px; display: grid; z-index: 5; pointer-events: none;
   }}
   .kpi-card {{
-    opacity: 0; overflow: hidden;
-    background: #151922; border: 1px solid rgba(255,255,255,0.12);
-    border-radius: {int(12*scale)}px; padding: {int(22*scale)}px;
-    box-shadow: 0 16px 36px rgba(0,0,0,0.55);
+    grid-area: 1 / 1; opacity: 0; overflow: hidden;
+    background: rgba(21, 25, 34, 0.94); border: 1px solid rgba(255,255,255,0.14);
+    border-radius: {int(12*scale)}px; padding: {int(24*scale)}px;
+    box-shadow: 0 18px 42px rgba(0,0,0,0.68);
+  }}
+  .doc-badge {{
+    position: absolute; left: {int(58*scale)}px; top: {int(44*scale)}px; opacity: 0; z-index: 8;
+    font-family: 'JetBrains Mono', monospace; font-weight: 700; font-size: {int(15*scale)}px;
+    padding: 5px 12px; border-radius: 6px; background: rgba(14,16,20,0.85);
+    border: 1px solid rgba(96,165,250,0.5); color: #93C5FD; letter-spacing: 1.5px;
   }}
   .pill {{
     display: inline-block; font-family: 'JetBrains Mono', monospace; font-weight: 700;
@@ -242,7 +249,7 @@ def build_chapter_html(
   }}
   .strike-old {{
     position: relative; display: inline-block; margin-bottom: 6px; margin-right: 12px;
-    font-family: 'Montserrat', sans-serif; font-weight: 900; font-size: {int(28*scale)}px; color: #94A3B8;
+    font-family: 'Montserrat', sans-serif; font-weight: 900; font-size: {int(30*scale)}px; color: #94A3B8;
   }}
   .strike-old .slash {{
     position: absolute; left: -4px; right: -4px; top: 50%; height: {max(3, int(4*scale))}px;
@@ -250,10 +257,7 @@ def build_chapter_html(
   }}
   .headline {{
     font-family: 'Montserrat', sans-serif; font-weight: 900;
-    font-size: {int(42*scale)}px; line-height: 1.06; color: #FFFFFF; letter-spacing: -1px;
-  }}
-  .subline {{
-    margin-top: {int(8*scale)}px; font-size: {int(20*scale)}px; color: #CBD5E1; line-height: 1.35;
+    font-size: {int(48*scale)}px; line-height: 1.04; color: #FFFFFF; letter-spacing: -1.5px;
   }}
   .bars-wrap {{ margin-top: {int(14*scale)}px; display: flex; flex-direction: column; gap: {int(10*scale)}px; }}
   .bhdr {{ display: flex; justify-content: space-between; font-family: 'JetBrains Mono', monospace; font-size: {int(19*scale)}px; font-weight: 700; margin-bottom: 4px; }}
@@ -268,11 +272,8 @@ def build_chapter_html(
     <div class="grid"></div>
     <div id="{cid}-art" class="art-side" data-layout-allow-overflow="true">{svg_art}</div>
     <div class="art-fade"></div>
+    {status_html}
     <div class="hud-right">
-      <div class="meta-row">
-        <span class="chap-lbl" data-layout-ignore="true">{label}</span>
-        <span class="status-badge" data-layout-ignore="true">{status}</span>
-      </div>
       {"".join(cards_html)}
     </div>
     <div class="progress-bar" data-layout-ignore="true"><div id="{cid}-prog" class="progress-fill"></div></div>

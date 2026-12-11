@@ -237,7 +237,7 @@ CRITICAL NARRATION RULES:
 - Spoken English ONLY: spell out numbers smoothly for TTS (e.g. "one hundred dollars", "forty-seven dollars and sixty-four cents", "sixty-two point five percent") OR clean clear numerals that TTS pronounces naturally; never include stage directions, brackets, SFX cues, or chapter headings in `paragraphs`!
 - Meet each chapter's `target_words` faithfully (~240-320 spoken words per chapter, 4-7 tight spoken paragraphs each).
 - Zero hype clichés (`game-changer`, `dive in`, `unlock`, `let's be real`), zero em-dashes (`—`).
-- Every on-screen `beats` entry (generate 8 to 10 beats spread evenly across the chapter!) MUST quote exact figures/phrases spoken in that chapter and use one valid `accent`: `"green"`, `"red"`, or `"blue"`.
+- STRICT MINIMAL ON-SCREEN TEXT RULE: Provide ONLY 2 to 4 essential `beats` per chapter where an exact dollar figure, percentage, or key 2-4 word contrast NEEDS visual emphasis. Leave normal storytelling moments clean with ZERO text cards! Keep `tag` <= 2 words and `headline` <= 4 words or exact figure only (never sentence walls).
 - Pick `svg_preset` from: {presets}.
 - Choose `scenario_status` accurately (`HYPOTHETICAL`, `DOCUMENTED CASE`, or `GENERAL INDUSTRY EXPLANATION`).
 
@@ -253,9 +253,8 @@ Return JSON array ONLY:
     "beats": [
       {{
         "cue_phrase": "exact 2-4 lowercase spoken words from this chapter",
-        "tag": "SHORT UPPERCASE TAG",
-        "headline": "CRISP HEADLINE OR EXACT NUMBER",
-        "subline": "Short analytical line under 60 chars",
+        "tag": "REAL PAY",
+        "headline": "$47.64 / HR",
         "accent": "green | red | blue",
         "strike_old": "optional crossed out old metric",
         "bar_compare": [{{"label": "A", "value_text": "$100", "pct": 100, "accent": "green"}}, {{"label": "B", "value_text": "$47.64", "pct": 48, "accent": "red"}}]
