@@ -403,21 +403,95 @@ def align_chapters_by_text(words: list[dict], chapters_sb: list[dict], tight_tot
     return chapters_out
 
 
-def download_voice_url(url: str, dest: Path) -> Path:
+def _normalize_url(url: str) -> str:
+    from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
+    p = urlparse(url.strip())
+    host = p.netloc.lower()
+    if "dropbox.com" in host:
+        qs = dict(parse_qsl(p.query, keep_blank_values=True))
+        qs["dl"] = "1"
+        return urlunparse(p._replace(query=urlencode(qs)))
+    if "pixeldrain.com" in host and p.path.startswith("/u/"):
+        fid = p.path.split("/u/", 1)[1].strip("/")
+        return f"https://pixeldrain.com/api/file/{fid}"
+    if "github.com" in host and "/blob/" in p.path:
+        qs = dict(parse_qsl(p.query, keep_blank_values=True))
+        qs["raw"] = "1"
+        return urlunparse(p._replace(query=urlencode(qs)))
+    return url.strip()
+
+
+def download_url_file(url: str, dest: Path, label: str = "file") -> Path:
     dest.parent.mkdir(parents=True, exist_ok=True)
-    if "drive.google.com" in url:
+    url = url.strip()
+    if any(h in url for h in ("drive.google.com", "docs.google.com", "drive.usercontent.google.com")):
+        import inspect
         import gdown
-        out = gdown.download(url, str(dest), quiet=False, fuzzy=True)
-        if not out:
-            raise RuntimeError("Google Drive download failed (check link permissions: Anyone with link).")
+        m = re.search(r"(?:/d/|[?&]id=)([a-zA-Z0-9_-]{15,})", url)
+        dl_url = f"https://drive.google.com/uc?id={m.group(1)}" if m else url
+        kwargs = {"quiet": False}
+        if "fuzzy" in inspect.signature(gdown.download).parameters:
+            kwargs["fuzzy"] = True
+        out = gdown.download(dl_url, str(dest), **kwargs)
+        if not out or not Path(out).exists():
+            raise RuntimeError(f"Google Drive {label} download failed (check 'Anyone with the link').")
         return Path(out)
-    urllib.request.urlretrieve(url, dest)
+    dl_url = _normalize_url(url)
+    subprocess.run(["curl", "-fL", "--retry", "3", "-A", "Mozilla/5.0", "-o", str(dest), dl_url], check=True)
     return dest
+
+
+def storyboard_from_plain_script(title: str, script_text: str) -> dict:
+    """Wrap creator's exact uploaded .txt script into chapters without changing a single word."""
+    raw_paras = [re.sub(r"\s+", " ", p).strip() for p in re.split(r"\n\s*\n", script_text) if p.strip()]
+    if len(raw_paras) <= 1 and script_text.strip():
+        # Split single-block text cleanly at sentence boundaries every ~45 words
+        sents = re.split(r"(?<=[.!?])\s+", re.sub(r"\s+", " ", script_text.strip()))
+        raw_paras, cur = [], []
+        for s in sents:
+            cur.append(s)
+            if sum(len(x.split()) for x in cur) >= 45:
+                raw_paras.append(" ".join(cur))
+                cur = []
+        if cur:
+            raw_paras.append(" ".join(cur))
+
+    chapters = []
+    cur_group, cur_words = [], 0
+    for p in raw_paras:
+        w = len(p.split())
+        cur_group.append(p)
+        cur_words += w
+        if cur_words >= 180:
+            idx = len(chapters) + 1
+            chapters.append({
+                "index": idx,
+                "chapter_label": f"{idx:02d} · PART {idx}",
+                "scenario_status": "HYPOTHETICAL",
+                "mood": "BILL",
+                "paragraphs": cur_group,
+                "beats": [],
+            })
+            cur_group, cur_words = [], 0
+    if cur_group:
+        idx = len(chapters) + 1
+        chapters.append({
+            "index": idx,
+            "chapter_label": f"{idx:02d} · PART {idx}",
+            "scenario_status": "HYPOTHETICAL",
+            "mood": "BILL",
+            "paragraphs": cur_group,
+            "beats": [],
+        })
+    return {"title": title or "Documentary", "chapters": chapters}
 
 
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--work-dir", required=True)
+    ap.add_argument("--title", default="Documentary")
+    ap.add_argument("--custom-script", default="", help="Path to creator-uploaded .txt script")
+    ap.add_argument("--script-url", default="", help="Direct or Google Drive link to .txt script")
     ap.add_argument("--custom-voice", default="", help="Path to creator-recorded audio (.mp3/.wav/.m4a)")
     ap.add_argument("--voice-url", default="", help="Direct or Google Drive link to creator-recorded audio")
     ap.add_argument("--trim-pauses", action="store_true", default=True)
@@ -433,8 +507,23 @@ def main() -> None:
     audio_dir = wdir / "audio"
     audio_dir.mkdir(parents=True, exist_ok=True)
     sb_path = wdir / "storyboard.json"
-    sb = json.loads(sb_path.read_text(encoding="utf-8")) if sb_path.exists() else None
+    script_out = wdir / "script.txt"
 
+    script_file: Path | None = None
+    if args.custom_script and Path(args.custom_script).exists():
+        script_file = Path(args.custom_script)
+    elif args.script_url.strip():
+        script_file = download_url_file(args.script_url, wdir / "uploaded_script.txt", "script")
+
+    if script_file is not None and not sb_path.exists():
+        raw_script = script_file.read_text(encoding="utf-8", errors="ignore").strip()
+        if raw_script:
+            script_out.write_text(raw_script + "\n", encoding="utf-8")
+            sb_built = storyboard_from_plain_script(args.title, raw_script)
+            sb_path.write_text(json.dumps(sb_built, indent=2), encoding="utf-8")
+            print(f"[script] Loaded creator script ({len(raw_script.split())} words -> {len(sb_built['chapters'])} parts)")
+
+    sb = json.loads(sb_path.read_text(encoding="utf-8")) if sb_path.exists() else None
     tight_wav = audio_dir / "voice_tight.wav"
     do_trim = not args.no_trim_pauses
 
@@ -442,7 +531,7 @@ def main() -> None:
     if args.custom_voice:
         voice_file = Path(args.custom_voice)
     elif args.voice_url:
-        voice_file = download_voice_url(args.voice_url, audio_dir / "downloaded_voice_input")
+        voice_file = download_url_file(args.voice_url, audio_dir / "downloaded_voice_input", "voice")
 
     if voice_file is not None:
         if not voice_file.exists():

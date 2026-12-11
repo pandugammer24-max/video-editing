@@ -1,28 +1,56 @@
-name: "Step 2 - Apni Voice Se 1080p 2D Video Banayein"
+name: "Step 2 - Title + Script + Voiceover Se 2D Video Banayein"
 
 on:
   workflow_dispatch:
     inputs:
       title:
-        description: "Video Title (optional if Step 1 script already generated, required if skipping Step 1)"
+        description: "Video Title (apna title likhein)"
+        required: true
+        default: "The Hidden Economics of Owning a Business"
+        type: string
+      script_mode:
+        description: "Script Source (.txt upload ya AI generate)"
+        required: true
+        default: "upload_inputs_txt"
+        type: choice
+        options:
+          - "upload_inputs_txt"
+          - "download_script_url"
+          - "from_voiceover"
+          - "ai_generate"
+      script_url:
+        description: "Optional: Google Drive / direct .txt link (if script_mode = download_script_url)"
         required: false
         default: ""
         type: string
-      target_minutes:
-        description: "Video Length (minutes) — manual number likhein agar Step 1 skip kiya hai (e.g. 5, 12, 15, 18)"
-        required: true
-        default: "15"
-        type: string
       voice_mode:
-        description: "Voiceover Source"
+        description: "Voiceover Source (apni voice upload ya TTS)"
         required: true
-        default: "gemini_tts"
+        default: "uploaded_in_inputs"
         type: choice
         options:
-          - "gemini_tts"
           - "uploaded_in_inputs"
           - "download_from_url"
+          - "gemini_tts"
           - "ai_kokoro"
+      voice_url:
+        description: "Optional: Google Drive / direct audio link (if voice_mode = download_from_url)"
+        required: false
+        default: ""
+        type: string
+      cut_pace_seconds:
+        description: "Visual Change Speed (har kitne seconds mein visual change ho — 3.0 ya 3.5 best)"
+        required: true
+        default: "3.5"
+        type: string
+      resolution:
+        description: "Output Resolution (30 FPS)"
+        required: true
+        default: "1080p"
+        type: choice
+        options:
+          - "1080p"
+          - "720p"
       gemini_voice:
         description: "Gemini Voice (if voice_mode = gemini_tts)"
         required: true
@@ -34,19 +62,11 @@ on:
           - "Fenrir"
           - "Kore"
           - "Puck"
-      voice_url:
-        description: "Direct link or Google Drive link (only if voice_mode = download_from_url)"
-        required: false
-        default: ""
-        type: string
-      resolution:
-        description: "Output Resolution (30 FPS)"
+      target_minutes:
+        description: "Target Video Length (minutes — only if script_mode = ai_generate)"
         required: true
-        default: "1080p"
-        type: choice
-        options:
-          - "1080p"
-          - "720p"
+        default: "12"
+        type: string
       trim_long_pauses:
         description: "Tighten long pauses (>0.55s)"
         required: true
@@ -99,7 +119,7 @@ jobs:
             work/audio
             work/storyboard.json
             work/script.txt
-          key: vo-v1-${{ hashFiles('inputs/**') }}-${{ inputs.target_minutes }}-${{ inputs.voice_mode }}-${{ inputs.gemini_voice }}-${{ inputs.ai_voice }}-${{ inputs.trim_long_pauses }}
+          key: vo-v2-${{ hashFiles('inputs/**') }}-${{ inputs.title }}-${{ inputs.script_mode }}-${{ inputs.script_url }}-${{ inputs.voice_mode }}-${{ inputs.voice_url }}-${{ inputs.target_minutes }}-${{ inputs.gemini_voice }}-${{ inputs.ai_voice }}-${{ inputs.trim_long_pauses }}
 
       - name: Install Python dependencies (only if cache miss)
         if: steps.vo_cache.outputs.cache-hit != 'true'
@@ -111,65 +131,76 @@ jobs:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           mkdir -p work/audio
-          USE_SB=0
-          if [ -f inputs/storyboard.json ]; then
-            USE_SB=$(python -c 'import json; sb=json.load(open("inputs/storyboard.json")); inp="""${{ inputs.title }}""".strip().lower(); print("1" if (not inp or inp == sb.get("title","").strip().lower()) else "0")')
-          fi
-          if [ "$USE_SB" = "1" ]; then
-            cp inputs/storyboard.json work/storyboard.json
-            [ -f inputs/script.txt ] && cp inputs/script.txt work/script.txt
-          fi
-
+          TITLE="${{ inputs.title }}"
+          if [ -z "$TITLE" ]; then TITLE="Business Economics Documentary"; fi
+          SMODE="${{ inputs.script_mode }}"
+          VMODE="${{ inputs.voice_mode }}"
           PAUSE_FLAG=""
           if [ "${{ inputs.trim_long_pauses }}" = "false" ]; then
             PAUSE_FLAG="--no-trim-pauses"
           fi
 
-          MODE="${{ inputs.voice_mode }}"
-          if [ "$MODE" = "uploaded_in_inputs" ]; then
+          SCRIPT_MODE_FLAG=""
+          SCRIPT_VAL=""
+          if [ "$SMODE" = "upload_inputs_txt" ]; then
+            TXT_FILE=$(find inputs -maxdepth 1 -type f -iname "*.txt" ! -iname "README*" | head -n 1 || true)
+            if [ -z "$TXT_FILE" ]; then
+              echo "::error::inputs/ folder mein koi script (.txt) file nahi mili! Apni .txt file inputs/ mein upload karein ya script_mode change karein."
+              exit 1
+            fi
+            SCRIPT_MODE_FLAG="--custom-script"
+            SCRIPT_VAL="$TXT_FILE"
+          elif [ "$SMODE" = "download_script_url" ]; then
+            if [ -z "${{ inputs.script_url }}" ]; then
+              echo "::error::script_url khali hai!"
+              exit 1
+            fi
+            SCRIPT_MODE_FLAG="--script-url"
+            SCRIPT_VAL="${{ inputs.script_url }}"
+          elif [ "$SMODE" = "ai_generate" ] && [ ! -f work/storyboard.json ]; then
+            python tools/auto_doc/01_generate_script.py --title "$TITLE" --target-minutes "${{ inputs.target_minutes }}" --out-dir work --root .
+          fi
+
+          if [ "$VMODE" = "uploaded_in_inputs" ]; then
             VOICE_FILE=$(find inputs -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.aac" -o -iname "*.flac" -o -iname "*.ogg" \) | head -n 1 || true)
             if [ -z "$VOICE_FILE" ]; then
               echo "::error::inputs/ folder mein koi voice file (.mp3/.wav/.m4a) nahi mili!"
               exit 1
             fi
-            python tools/auto_doc/02_voice_and_align.py --work-dir work --custom-voice "$VOICE_FILE" $PAUSE_FLAG
-          elif [ "$MODE" = "download_from_url" ]; then
+            if [ -n "$SCRIPT_MODE_FLAG" ]; then
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" "$SCRIPT_MODE_FLAG" "$SCRIPT_VAL" --custom-voice "$VOICE_FILE" $PAUSE_FLAG
+            else
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" --custom-voice "$VOICE_FILE" $PAUSE_FLAG
+            fi
+          elif [ "$VMODE" = "download_from_url" ]; then
             if [ -z "${{ inputs.voice_url }}" ]; then
               echo "::error::voice_url khali hai!"
               exit 1
             fi
-            python tools/auto_doc/02_voice_and_align.py --work-dir work --voice-url "${{ inputs.voice_url }}" $PAUSE_FLAG
+            if [ -n "$SCRIPT_MODE_FLAG" ]; then
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" "$SCRIPT_MODE_FLAG" "$SCRIPT_VAL" --voice-url "${{ inputs.voice_url }}" $PAUSE_FLAG
+            else
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" --voice-url "${{ inputs.voice_url }}" $PAUSE_FLAG
+            fi
           else
-            if [ ! -f work/storyboard.json ]; then
-              TITLE="${{ inputs.title }}"
-              if [ -z "$TITLE" ]; then
-                echo "::error::AI/Gemini mode mein Title likhna zaroori hai (ya pehle Step 1 chalayein)."
-                exit 1
-              fi
-              python tools/auto_doc/01_generate_script.py --title "$TITLE" --target-minutes "${{ inputs.target_minutes }}" --out-dir work --root .
+            if [ -z "$SCRIPT_MODE_FLAG" ] && [ ! -f work/storyboard.json ]; then
+              echo "::error::TTS voice ke liye script_mode=upload_inputs_txt / download_script_url ya ai_generate select karein!"
+              exit 1
             fi
             TTS_PROV="gemini"
-            if [ "$MODE" = "ai_kokoro" ]; then
-              TTS_PROV="kokoro"
+            if [ "$VMODE" = "ai_kokoro" ]; then TTS_PROV="kokoro"; fi
+            if [ -n "$SCRIPT_MODE_FLAG" ]; then
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" "$SCRIPT_MODE_FLAG" "$SCRIPT_VAL" --tts-provider "$TTS_PROV" --gemini-voice "${{ inputs.gemini_voice }}" --voice "${{ inputs.ai_voice }}" $PAUSE_FLAG
+            else
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" --tts-provider "$TTS_PROV" --gemini-voice "${{ inputs.gemini_voice }}" --voice "${{ inputs.ai_voice }}" $PAUSE_FLAG
             fi
-            python tools/auto_doc/02_voice_and_align.py \
-              --work-dir work \
-              --tts-provider "$TTS_PROV" \
-              --gemini-voice "${{ inputs.gemini_voice }}" \
-              --voice "${{ inputs.ai_voice }}" \
-              $PAUSE_FLAG
           fi
 
-          if [ ! -f work/storyboard.json ] || [ ! -f work/audio/chapters_times.json ]; then
-            TITLE="${{ inputs.title }}"
-            if [ -z "$TITLE" ]; then
-              TITLE="Business Economics Documentary"
-            fi
-            python tools/auto_doc/01_generate_script.py \
-              --title "$TITLE" \
-              --out-dir work \
-              --root . \
-              --from-transcript work/audio/words_tight.json
+          if [ ! -f work/script.txt ] && [ -f work/audio/words_tight.json ]; then
+            python -c 'import json; w=json.load(open("work/audio/words_tight.json")); open("work/script.txt","w",encoding="utf-8").write(" ".join(x["w"] for x in w)+"\n")'
+          fi
+          if [ -f work/storyboard.json ]; then
+            TITLE_ENV="$TITLE" python -c 'import json,os; sb=json.load(open("work/storyboard.json")); sb["title"]=os.environ.get("TITLE_ENV") or sb.get("title","Documentary"); open("work/storyboard.json","w",encoding="utf-8").write(json.dumps(sb,indent=2))'
           fi
 
       - name: Upload Audio & Timing Checkpoint
@@ -215,7 +246,16 @@ jobs:
             curl -sSL "https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js" -o assets/vendor/gsap.min.js
           fi
 
-      - name: Build 2D SVG Chapters, Captions & Carved Audio
+      - name: Plan 3-4s Shots & Generate 2D Cartoon Illustrations
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          python tools/auto_doc/02b_plan_shots.py \
+            --work-dir work \
+            --pace "${{ inputs.cut_pace_seconds }}" \
+            --max-art 48
+
+      - name: Build Rapid-Cut 2D Chapters, Captions & Carved Audio
         run: |
           python tools/auto_doc/03_build_project.py \
             --work-dir work \
