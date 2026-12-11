@@ -262,7 +262,9 @@ jobs:
             --root . \
             --resolution "${{ inputs.resolution }}"
 
-      - name: Render 3 Bespoke YouTube Thumbnails (1280x720)
+      - name: Render 3 High-CTR YouTube Thumbnails (1280x720)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
           if ! command -v google-chrome >/dev/null 2>&1; then
             pip install -q playwright && python -m playwright install chromium
@@ -349,22 +351,35 @@ jobs:
         with:
           path: dl
 
-      - name: Assemble Final MP4, Thumbnails & YouTube Chapters
+      - name: Assemble Title-Named MP4, Thumbnails & YouTube SEO
+        id: slug
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          RAW_TITLE: ${{ inputs.title }}
         run: |
           mkdir -p collected_parts final_output
           find dl -name "part_*.mp4" -exec cp {} collected_parts/ \;
+          SAFE_TITLE=$(python -c 'import json,os,re; sb=json.load(open("dl/doc-workspace/storyboard.json")); t=os.environ.get("RAW_TITLE") or sb.get("title") or "Documentary"; print(re.sub(r"\s+"," ",re.sub(r"[\\/:*?\"<>|\r\n]+","",t)).strip()[:90] or "Documentary")')
+          ART_NAME=$(python -c 'import os,re; s=re.sub(r"[^A-Za-z0-9._-]+","-",os.environ.get("RAW_TITLE","Documentary")).strip("-"); print(s[:80] or "documentary-package")')
+          if [ -f dl/doc-workspace/storyboard.json ]; then
+            SAFE_TITLE=$(python -c 'import json,os,re; sb=json.load(open("dl/doc-workspace/storyboard.json")); t=os.environ.get("RAW_TITLE") or sb.get("title") or "Documentary"; print(re.sub(r"\s+"," ",re.sub(r"[\\/:*?\"<>|\r\n]+","",t)).strip()[:90] or "Documentary")')
+            ART_NAME=$(python -c 'import json,os,re; sb=json.load(open("dl/doc-workspace/storyboard.json")); t=os.environ.get("RAW_TITLE") or sb.get("title") or "Documentary"; s=re.sub(r"[^A-Za-z0-9._-]+","-",t).strip("-"); print(s[:80] or "documentary-package")')
+          fi
+          echo "artifact_name=$ART_NAME" >> "$GITHUB_OUTPUT"
+
           python tools/auto_doc/05_assemble_final.py \
             --work-dir dl/doc-workspace \
             --parts-dir collected_parts \
-            --out-mp4 "final_output/documentary_${{ inputs.resolution }}.mp4"
+            --out-mp4 "final_output/${SAFE_TITLE}.mp4" \
+            --seo-out "final_output/${SAFE_TITLE} - SEO & Description.txt"
           cp dl/doc-workspace/thumbnails/* final_output/
-          cp dl/doc-workspace/audio/captions.srt final_output/
-          if [ -f dl/doc-workspace/script.txt ]; then cp dl/doc-workspace/script.txt final_output/; fi
-          if [ -f inputs/script.txt ] && [ ! -f final_output/script.txt ]; then cp inputs/script.txt final_output/; fi
+          cp dl/doc-workspace/audio/captions.srt "final_output/${SAFE_TITLE} - Captions.srt"
+          if [ -f dl/doc-workspace/script.txt ]; then cp dl/doc-workspace/script.txt "final_output/${SAFE_TITLE} - Script.txt"; fi
+          if [ -f inputs/script.txt ] && [ ! -f "final_output/${SAFE_TITLE} - Script.txt" ]; then cp inputs/script.txt "final_output/${SAFE_TITLE} - Script.txt"; fi
 
-      - name: Upload Final Documentary Package
+      - name: Upload Title-Named Documentary Package
         uses: actions/upload-artifact@v4
         with:
-          name: final-documentary-package
+          name: ${{ steps.slug.outputs.artifact_name }}
           path: final_output/
           retention-days: 14
