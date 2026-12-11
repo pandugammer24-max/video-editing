@@ -1,0 +1,139 @@
+At four forty-seven on a Saturday afternoon, Mark has just sold three motorcycles.
+
+Three customers. Three signed contracts. Forty-five thousand dollars in sales.
+
+His sales manager is celebrating. For a moment, Mark thinks this is exactly what he imagined.
+
+Then he checks the numbers.
+
+At an assumed gross margin of thirteen percent, those three sales produced about five thousand, eight hundred and fifty dollars in gross profit.
+
+Not take-home money. Not what Mark gets to keep.
+
+Sales commissions still have to come out. So do rent, payroll, insurance, advertising, and interest on the motorcycles he has not sold yet.
+
+Thirty more bikes are sitting on the showroom floor. Some are costing him money every month they remain unsold.
+
+The place looks successful. The cash is under pressure.
+
+That's the contradiction at the heart of owning a motorcycle dealership. You can sell expensive machines, generate millions in revenue, and still struggle to make a decent profit.
+
+To understand why, follow Mark through one year of running his dealership. Mark is fictional, and the store we build is an illustrative financial model. The industry figures come from RideNow, a major United States powersports retailer.
+
+Six months earlier, Mark stood in an empty commercial building, imagining rows of polished motorcycles. Before opening, he needed a fitted-out showroom, workshop tools, employees, insurance, and opening inventory. Startup costs vary by location, manufacturer, facility, and stock. But one commitment dominates: the motorcycles themselves.
+
+Many dealers use floorplan financing. Think of it as a credit line secured by vehicles in stock. The lender finances eligible inventory. The dealer repays the balance when a vehicle sells, but interest may accumulate until then.
+
+Now every motorcycle is capital parked on the floor. Sell it quickly, and the money can be recycled. Let it sit, and it ties up cash while carrying costs continue.
+
+Now a customer chooses a new motorcycle with a fifteen-thousand-dollar price tag.
+
+At a thirteen percent gross margin, the dealership makes about one thousand, nine hundred and fifty dollars before operating expenses.
+
+Then the customer asks for a five-hundred-dollar discount.
+
+Mark agrees because he wants the sale. If the acquisition cost stays the same, gross profit falls to about one thousand, four hundred and fifty dollars. That discount wipes out more than a quarter of the expected profit.
+
+RideNow reported about four hundred and seventeen million dollars in new retail vehicle revenue during the first nine months of 2026, with roughly fifty-eight point six million in gross profit. That's a margin of about fourteen percent, falling closer to thirteen percent in the third quarter. The figures include motorcycles, all-terrain vehicles, and side-by-sides. The lesson is clear: the biggest sale may not produce the biggest profit.
+
+So Mark starts asking a different question. If the motorcycle itself leaves so little room, where else can the dealership earn money?
+
+The answer begins at the finance desk.
+
+A customer chooses a bike and wants to pay over time. Mark's finance manager arranges the application with a lender. The dealership may receive compensation for arranging the financing and can offer optional products such as service contracts or protection plans.
+
+This is finance and insurance, or F and I. Not every customer buys these products, but a successful transaction can add income without another motorcycle sale.
+
+RideNow reported about seventy million dollars in F and I gross profit during the first nine months of 2026.
+
+Then there's the department Mark cannot afford to ignore: parts, accessories, and service.
+
+Owners need tires, oil changes, brake work, replacement parts, and repairs. They may buy a motorcycle once, but return many times.
+
+RideNow generated about one hundred and forty-four million dollars in parts, service, and accessories revenue, with roughly sixty-eight and a half million in gross profit. That's a margin of about forty-eight percent.
+
+Put those departments together. RideNow's F and I, plus parts, service, and accessories, generated roughly one hundred and thirty-nine million dollars in gross profit. That's about sixty-three percent of the company's total gross profit, from just over a quarter of its revenue.
+
+There's the hidden engine.
+
+The motorcycle attracts the customer. The finance office can add income to the sale. And the service department gives the rider a reason to come back.
+
+Mark realizes he isn't simply selling motorcycles. He's trying to turn one-time buyers into long-term customers. But these departments need trained finance staff, skilled technicians, tools, parts, and enough workshop capacity to handle the work.
+
+And even strong gross margins cannot guarantee a profitable store.
+
+By September, Mark has a new problem. Several motorcycles are still sitting in inventory. The riding season is slowing. Customers are delaying big purchases. The service department is busy, but new-bike sales are weaker than expected.
+
+The lender still wants payment. The landlord still wants rent. Employees still expect their pay.
+
+This is the dangerous part of the business: revenue can fall faster than fixed costs.
+
+RideNow's third-quarter 2026 results show the pressure. It reported about sixty-five and a half million dollars in gross profit against fifty-nine point six million dollars in selling, general, and administrative expenses. Operating income was about four point two million dollars. But interest and other expenses helped push the company to a net loss of roughly thirteen point nine million dollars.
+
+RideNow is much larger than Mark's store, but the lesson applies: gross profit is not money in the owner's pocket.
+
+So let's put Mark's established dealership into a full-year financial model.
+
+He sells one hundred and twenty new motorcycles at fifteen thousand dollars each, with a thirteen percent margin. That's one point eight million in revenue and two hundred and thirty-four thousand in gross profit.
+
+He sells ninety used motorcycles at nine thousand dollars each, with a sixteen percent margin. That's eight hundred and ten thousand in revenue and about one hundred and thirty thousand in gross profit.
+
+Across two hundred and ten vehicle sales, assume finance and insurance generates one thousand dollars per sale. That's another two hundred and ten thousand dollars.
+
+Finally, parts, accessories, and service generate one million dollars in annual revenue at a forty-five percent gross margin. That's four hundred and fifty thousand dollars in gross profit.
+
+Together, Mark's dealership generates about three point eight two million dollars in revenue and approximately one point zero two million dollars in gross profit.
+
+Now the bills arrive.
+
+Payroll and commissions: five hundred and twenty thousand dollars.
+
+Rent and property costs: one hundred and fifty thousand.
+
+Floorplan interest: ninety-six thousand.
+
+Marketing: sixty thousand.
+
+Insurance, software, administration, and other operating expenses: one hundred and twenty thousand.
+
+Total expenses: nine hundred and forty-six thousand dollars.
+
+Subtract that from gross profit. Mark has about seventy-seven thousand, six hundred dollars left.
+
+That's roughly two percent of revenue, before owner compensation, depreciation, taxes, additional borrowing costs, and loan principal repayments.
+
+A business doing nearly four million dollars in sales has a surprisingly thin cushion.
+
+Now comes the test.
+
+New motorcycle sales fall by twenty percent. Instead of selling one hundred and twenty new bikes, Mark sells ninety-six.
+
+That's twenty-four fewer sales. At the assumed margin, new-vehicle gross profit falls by about forty-six thousand, eight hundred dollars. If F and I income also falls by one thousand dollars per lost sale, another twenty-four thousand disappears.
+
+Together, the dealership loses about seventy thousand, eight hundred dollars in gross profit and assumed F and I income.
+
+The seventy-seven-thousand-six-hundred-dollar cushion falls to just six thousand, eight hundred dollars.
+
+That assumes the other departments stay stable and no unexpected costs appear.
+
+The showroom hasn't disappeared. The motorcycles are still there. The staff still need to be paid. But almost the entire financial cushion has vanished.
+
+That's why an owner cannot judge a dealership by the number of motorcycles sold, or even by total revenue.
+
+The owner has to watch inventory age, floorplan costs, gross profit per unit, F and I income, service productivity, and fixed expenses. Before buying, Mark must examine the manufacturer agreement, lease, inventory statements, and actual accounts. A model is a starting point, not proof of profitability.
+
+So, can a motorcycle dealership be profitable?
+
+Yes. But the strongest business is not simply a room full of expensive motorcycles.
+
+The showroom brings the customer in. The motorcycle creates the first transaction. Finance and insurance can increase the value of that sale. Parts and accessories add more purchases. And the service department can bring the rider back for years.
+
+The real product is not only the motorcycle.
+
+It is the continuing relationship with the rider.
+
+Because a full showroom can look like a fortune.
+
+But only the numbers can tell you whether it is a business.
+
+This is The Owner Equation: the real cost of owning a business.
