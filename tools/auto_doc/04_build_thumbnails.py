@@ -59,9 +59,13 @@ def main() -> None:
     sb = json.loads((wdir / "storyboard.json").read_text(encoding="utf-8"))
     t = sb.get("thumbnail", {})
     eyebrow = html.escape(t.get("headline_eyebrow", "THE REAL MATH"))
-    ill_val = html.escape(t.get("illusion_value", "$100"))
+    ill_raw = str(t.get("illusion_value", "$100"))
+    real_raw = str(t.get("real_value", "$47.64"))
+    ill_sz1 = 100 if len(ill_raw) <= 5 else (80 if len(ill_raw) <= 7 else 62)
+    real_sz1 = 76 if len(real_raw) <= 6 else (62 if len(real_raw) <= 8 else 50)
+    ill_val = html.escape(ill_raw)
     ill_unit = html.escape(t.get("illusion_unit", "PER HOUR"))
-    real_val = html.escape(t.get("real_value", "$47.64"))
+    real_val = html.escape(real_raw)
     real_unit = html.escape(t.get("real_unit", "PER HOUR"))
     wend_q = html.escape(t.get("wendover_question", "WHERE IT GOES"))
 
@@ -88,7 +92,7 @@ def main() -> None:
         <div style="position:absolute;inset:0;background:linear-gradient(90deg,rgba(14,16,20,0.0) 0%,rgba(14,16,20,0.0) 42%,rgba(14,16,20,0.88) 76%);"></div>
         <div style="position:absolute;left:315px;top:200px;width:290px;">
           <div style="display:inline-block;padding:6px 14px;border:2px solid #22C55E;color:#22C55E;border-radius:6px;font-weight:800;font-size:20px;letter-spacing:2px;margin-bottom:14px;">{ill_unit}</div>
-          <div style="font-size:100px;font-weight:900;line-height:0.95;letter-spacing:-4px;">{ill_val}</div>
+          <div style="font-size:{ill_sz1}px;font-weight:900;line-height:0.95;letter-spacing:-3px;">{ill_val}</div>
         </div>
         <div style="position:absolute;left:0;bottom:0;width:100%;height:8px;background:#22C55E;"></div>
       </div>
@@ -97,7 +101,7 @@ def main() -> None:
         <div style="position:absolute;inset:0;background:linear-gradient(270deg,rgba(14,16,20,0.0) 0%,rgba(14,16,20,0.0) 44%,rgba(14,16,20,0.92) 78%);"></div>
         <div style="position:absolute;left:48px;top:200px;width:280px;">
           <div style="display:inline-block;padding:6px 14px;border:2px solid #E5484D;color:#FF8A8E;border-radius:6px;font-weight:800;font-size:20px;letter-spacing:2px;margin-bottom:14px;">{real_unit}</div>
-          <div style="display:inline-block;background:#E5484D;padding:8px 16px;border-radius:10px;font-size:76px;font-weight:900;line-height:0.95;letter-spacing:-3px;">{real_val}</div>
+          <div style="display:inline-block;background:#E5484D;padding:8px 16px;border-radius:10px;font-size:{real_sz1}px;font-weight:900;line-height:0.95;letter-spacing:-2px;">{real_val}</div>
         </div>
         <div style="position:absolute;left:0;bottom:0;width:100%;height:8px;background:#E5484D;"></div>
       </div>
