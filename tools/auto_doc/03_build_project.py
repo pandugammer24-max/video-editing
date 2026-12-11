@@ -363,8 +363,8 @@ def main() -> None:
     ap.add_argument("--resolution", choices=["1080p", "720p"], default="1080p")
     args = ap.parse_args()
 
-    wdir = Path(args.work_dir)
-    root = Path(args.root)
+    wdir = Path(args.work_dir).resolve()
+    root = Path(args.root).resolve()
     width, height = (1920, 1080) if args.resolution == "1080p" else (1280, 720)
 
     sb = json.loads((wdir / "storyboard.json").read_text(encoding="utf-8"))

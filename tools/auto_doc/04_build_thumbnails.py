@@ -32,12 +32,13 @@ def find_browser() -> str | None:
 
 
 def screenshot_html(html_path: Path, png_path: Path) -> None:
+    html_uri = html_path.resolve().as_uri()
     browser = find_browser()
     if browser:
         subprocess.run([
             browser, "--headless=new", "--disable-gpu", "--no-sandbox",
-            "--hide-scrollbars", "--window-size=1280,720",
-            f"--screenshot={png_path}", html_path.as_uri(),
+            "--disable-dev-shm-usage", "--hide-scrollbars", "--window-size=1280,720",
+            f"--screenshot={png_path.resolve()}", html_uri,
         ], check=True)
         return
     # Playwright fallback (installed by hyperframes setup)
@@ -45,7 +46,7 @@ def screenshot_html(html_path: Path, png_path: Path) -> None:
     with sync_playwright() as p:
         b = p.chromium.launch()
         page = b.new_page(viewport={"width": 1280, "height": 720})
-        page.goto(html_path.as_uri(), wait_until="networkidle")
+        page.goto(html_uri, wait_until="networkidle")
         page.screenshot(path=str(png_path))
         b.close()
 
@@ -55,7 +56,7 @@ def main() -> None:
     ap.add_argument("--work-dir", required=True)
     args = ap.parse_args()
 
-    wdir = Path(args.work_dir)
+    wdir = Path(args.work_dir).resolve()
     sb = json.loads((wdir / "storyboard.json").read_text(encoding="utf-8"))
     t = sb.get("thumbnail", {})
     eyebrow = html.escape(t.get("headline_eyebrow", "THE REAL MATH"))

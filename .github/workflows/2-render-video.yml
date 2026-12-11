@@ -239,6 +239,7 @@ jobs:
       - name: Check & Render ${{ matrix.part }} at 30fps
         run: |
           mkdir -p rendered
+          if command -v google-chrome >/dev/null 2>&1; then export HYPERFRAMES_BROWSER_PATH="$(command -v google-chrome)"; fi
           npx --yes hyperframes@latest check "work/parts/${{ matrix.part }}" --samples 6 --timeout 30000
           npx --yes hyperframes@latest render "work/parts/${{ matrix.part }}" --fps 30 --quality delivery -o "rendered/${{ matrix.part }}.mp4"
 

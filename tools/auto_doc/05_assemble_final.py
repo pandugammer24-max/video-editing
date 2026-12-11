@@ -24,9 +24,9 @@ def main() -> None:
     ap.add_argument("--out-mp4", required=True)
     args = ap.parse_args()
 
-    wdir = Path(args.work_dir)
-    pdir = Path(args.parts_dir)
-    out_mp4 = Path(args.out_mp4)
+    wdir = Path(args.work_dir).resolve()
+    pdir = Path(args.parts_dir).resolve()
+    out_mp4 = Path(args.out_mp4).resolve()
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
 
     manifest = json.loads((wdir / "parts_manifest.json").read_text(encoding="utf-8"))
