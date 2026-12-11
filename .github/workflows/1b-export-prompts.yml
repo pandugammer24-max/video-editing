@@ -1,0 +1,193 @@
+name: "Step 1b - Google Flow Prompts Nikaalein (.txt)"
+
+on:
+  workflow_dispatch:
+    inputs:
+      title:
+        description: "Video Title (apna title likhein)"
+        required: true
+        default: "The Hidden Economics of Owning a Business"
+        type: string
+      script_mode:
+        description: "Script Source (.txt upload ya AI generate)"
+        required: true
+        default: "upload_inputs_txt"
+        type: choice
+        options:
+          - "upload_inputs_txt"
+          - "download_script_url"
+          - "from_voiceover"
+          - "ai_generate"
+      script_url:
+        description: "Optional: Google Drive / direct .txt link"
+        required: false
+        default: ""
+        type: string
+      voice_mode:
+        description: "Voiceover Source (apni voice upload ya TTS)"
+        required: true
+        default: "uploaded_in_inputs"
+        type: choice
+        options:
+          - "uploaded_in_inputs"
+          - "download_from_url"
+          - "gemini_tts"
+          - "ai_kokoro"
+      voice_url:
+        description: "Optional: Google Drive / direct audio link"
+        required: false
+        default: ""
+        type: string
+      cut_pace_seconds:
+        description: "Har kitne seconds ka ek scene prompt ho (5.0 recommended)"
+        required: true
+        default: "5.0"
+        type: string
+      style_theme:
+        description: "Visual Style Theme"
+        required: true
+        default: "casual_stickman"
+        type: choice
+        options:
+          - "casual_stickman"
+          - "dark_editorial"
+      gemini_voice:
+        description: "Gemini Voice (if voice_mode = gemini_tts)"
+        required: true
+        default: "Charon"
+        type: choice
+        options:
+          - "Charon"
+          - "Orus"
+          - "Fenrir"
+          - "Kore"
+          - "Puck"
+      target_minutes:
+        description: "Target Video Length (minutes — only if script_mode = ai_generate)"
+        required: true
+        default: "12"
+        type: string
+      trim_long_pauses:
+        description: "Tighten long pauses (>0.55s)"
+        required: true
+        default: true
+        type: boolean
+      ai_voice:
+        description: "Offline Kokoro fallback voice"
+        required: true
+        default: "bm_george"
+        type: choice
+        options:
+          - "bm_george"
+          - "am_adam"
+          - "af_heart"
+          - "bf_emma"
+
+jobs:
+  export_prompts:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Cache TTS & Whisper AI models
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cache/hyperframes/tts
+            ~/.cache/huggingface
+          key: ai-models-v1
+
+      - name: Cache Generated Voice & Transcript (Reused by Step 2!)
+        id: vo_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/audio
+            work/storyboard.json
+            work/script.txt
+          key: vo-v2-${{ hashFiles('inputs/*.txt', 'inputs/*.mp3', 'inputs/*.wav', 'inputs/*.m4a', 'inputs/*.aac', 'inputs/*.flac', 'inputs/*.ogg') }}-${{ inputs.title }}-${{ inputs.script_mode }}-${{ inputs.script_url }}-${{ inputs.voice_mode }}-${{ inputs.voice_url }}-${{ inputs.target_minutes }}-${{ inputs.gemini_voice }}-${{ inputs.ai_voice }}-${{ inputs.trim_long_pauses }}
+
+      - name: Install Python dependencies (only if cache miss)
+        if: steps.vo_cache.outputs.cache-hit != 'true'
+        run: pip install -q -r tools/auto_doc/requirements.txt
+
+      - name: Align Voiceover & Word Timestamps
+        if: steps.vo_cache.outputs.cache-hit != 'true'
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p work/audio
+          TITLE="${{ inputs.title }}"
+          if [ -z "$TITLE" ]; then TITLE="Business Economics Documentary"; fi
+          SMODE="${{ inputs.script_mode }}"
+          VMODE="${{ inputs.voice_mode }}"
+          PAUSE_FLAG=""
+          if [ "${{ inputs.trim_long_pauses }}" = "false" ]; then PAUSE_FLAG="--no-trim-pauses"; fi
+
+          SCRIPT_MODE_FLAG=""
+          SCRIPT_VAL=""
+          if [ "$SMODE" = "upload_inputs_txt" ]; then
+            TXT_FILE=$(find inputs -maxdepth 1 -type f -iname "*.txt" ! -iname "README*" | head -n 1 || true)
+            if [ -z "$TXT_FILE" ]; then echo "::error::inputs/ mein .txt file nahi mili!"; exit 1; fi
+            SCRIPT_MODE_FLAG="--custom-script"
+            SCRIPT_VAL="$TXT_FILE"
+          elif [ "$SMODE" = "download_script_url" ]; then
+            SCRIPT_MODE_FLAG="--script-url"
+            SCRIPT_VAL="${{ inputs.script_url }}"
+          elif [ "$SMODE" = "ai_generate" ] && [ ! -f work/storyboard.json ]; then
+            python tools/auto_doc/01_generate_script.py --title "$TITLE" --target-minutes "${{ inputs.target_minutes }}" --out-dir work --root .
+          fi
+
+          if [ "$VMODE" = "uploaded_in_inputs" ]; then
+            VOICE_FILE=$(find inputs -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.aac" -o -iname "*.flac" -o -iname "*.ogg" -o -iname "*.opus" -o -iname "*.webm" \) | head -n 1 || true)
+            if [ -z "$VOICE_FILE" ]; then echo "::error::inputs/ mein voice file nahi mili!"; exit 1; fi
+            if [ -n "$SCRIPT_MODE_FLAG" ]; then
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" "$SCRIPT_MODE_FLAG" "$SCRIPT_VAL" --custom-voice "$VOICE_FILE" $PAUSE_FLAG
+            else
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" --custom-voice "$VOICE_FILE" $PAUSE_FLAG
+            fi
+          elif [ "$VMODE" = "download_from_url" ]; then
+            if [ -n "$SCRIPT_MODE_FLAG" ]; then
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" "$SCRIPT_MODE_FLAG" "$SCRIPT_VAL" --voice-url "${{ inputs.voice_url }}" $PAUSE_FLAG
+            else
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" --voice-url "${{ inputs.voice_url }}" $PAUSE_FLAG
+            fi
+          else
+            TTS_PROV="gemini"
+            if [ "$VMODE" = "ai_kokoro" ]; then TTS_PROV="kokoro"; fi
+            if [ -n "$SCRIPT_MODE_FLAG" ]; then
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" "$SCRIPT_MODE_FLAG" "$SCRIPT_VAL" --tts-provider "$TTS_PROV" --gemini-voice "${{ inputs.gemini_voice }}" --voice "${{ inputs.ai_voice }}" $PAUSE_FLAG
+            else
+              python tools/auto_doc/02_voice_and_align.py --work-dir work --title "$TITLE" --tts-provider "$TTS_PROV" --gemini-voice "${{ inputs.gemini_voice }}" --voice "${{ inputs.ai_voice }}" $PAUSE_FLAG
+            fi
+          fi
+
+      - name: Generate Ready-to-Copy Google Flow Prompts (.txt)
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          mkdir -p prompts_out
+          python tools/auto_doc/02b_plan_shots.py \
+            --work-dir work \
+            --pace "${{ inputs.cut_pace_seconds }}" \
+            --theme "${{ inputs.style_theme }}" \
+            --skip-art \
+            --prompts-txt "prompts_out/Google_Flow_Prompts_Ready.txt"
+          cp work/shots.json prompts_out/shots.json
+
+      - name: Upload Google Flow Prompts (.txt)
+        uses: actions/upload-artifact@v4
+        with:
+          name: google-flow-prompts
+          path: prompts_out/
+          retention-days: 7

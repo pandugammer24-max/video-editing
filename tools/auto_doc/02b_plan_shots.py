@@ -383,12 +383,201 @@ def generate_all_gemini_art(shots: list[dict], art_dir: Path, api_key: str, max_
     return ok_count
 
 
+_GENERIC_WORDS = {
+    "a", "an", "and", "are", "as", "at", "background", "black", "bold", "bright", "by", "cartoon",
+    "clean", "dark", "dot", "editorial", "emerald", "eyes", "flat", "for", "from", "green", "hand",
+    "head", "in", "ink", "is", "it", "minimal", "minimalist", "no", "of", "on", "or", "outlines",
+    "peach", "pure", "red", "round", "scene", "simple", "solid", "spiky", "stickman", "strictly",
+    "the", "to", "view", "white", "widescreen", "with", "yellow",
+}
+
+
+def _download_scenes_zip(url: str, dest_zip: Path) -> bool:
+    u = url.strip()
+    if not u:
+        return False
+    dest_zip.parent.mkdir(parents=True, exist_ok=True)
+    if "drive.google.com" in u:
+        try:
+            import gdown  # type: ignore
+
+            out = gdown.download(u, str(dest_zip), quiet=False, fuzzy=True)
+            if out and Path(out).exists() and Path(out).stat().st_size > 1000:
+                return True
+        except Exception as e:
+            print(f"[art-custom] gdown note: {e}")
+    try:
+        req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=120) as resp, open(dest_zip, "wb") as f:
+            while True:
+                chunk = resp.read(1024 * 256)
+                if not chunk:
+                    break
+                f.write(chunk)
+        return dest_zip.exists() and dest_zip.stat().st_size > 1000
+    except Exception as e:
+        print(f"[art-custom] scenes_url download failed: {e}")
+        return False
+
+
+def _extract_leading_index(stem: str) -> int | None:
+    # Ignore trailing Flow hex IDs like Claw_grabbing_cash_ae99584c
+    cleaned = re.sub(r"_[0-9a-f]{6,12}$", "", stem.strip(), flags=re.IGNORECASE)
+    m = re.match(r"^(?:scene[_\-\s]*)?(\d{1,4})(?:[_\-\s\.]|$)", cleaned, re.IGNORECASE)
+    if m:
+        return int(m.group(1))
+    m2 = re.search(r"(?:^|[_\-\s])scene[_\-\s]*(\d{1,4})(?:[_\-\s]|$)", cleaned, re.IGNORECASE)
+    if m2:
+        return int(m2.group(1))
+    return None
+
+
+def _slug_tokens(text: str) -> set[str]:
+    cleaned = re.sub(r"_[0-9a-f]{6,12}$", "", text.lower())
+    return {w for w in re.findall(r"[a-z]{3,}", cleaned) if w not in _GENERIC_WORDS}
+
+
+def ingest_custom_scenes(shots: list[dict], art_dir: Path, custom_dir: Path | None, scenes_url: str = "") -> int:
+    """Import user-supplied images (inputs/*.zip, inputs/scenes/*, or scenes_url) and map cleanly to 5s shots."""
+    import shutil
+    import zipfile
+
+    if not shots:
+        return 0
+    art_dir.mkdir(parents=True, exist_ok=True)
+    incoming = art_dir / "_incoming"
+    if incoming.exists():
+        shutil.rmtree(incoming, ignore_errors=True)
+    incoming.mkdir(parents=True, exist_ok=True)
+
+    valid_ext = {".png", ".jpg", ".jpeg", ".webp"}
+    candidates: list[Path] = []
+
+    def _collect_from_zip(zp: Path) -> None:
+        if not zp.exists() or not zipfile.is_zipfile(zp):
+            return
+        sub = incoming / zp.stem
+        sub.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(zp, "r") as zf:
+            zf.extractall(sub)
+        for p in sorted(sub.rglob("*")):
+            if p.is_file() and p.suffix.lower() in valid_ext and "__MACOSX" not in p.parts and p.stat().st_size > 2000:
+                candidates.append(p)
+
+    if scenes_url.strip():
+        dl_zip = incoming / "remote_scenes.zip"
+        if _download_scenes_zip(scenes_url, dl_zip):
+            _collect_from_zip(dl_zip)
+
+    if custom_dir and custom_dir.exists():
+        for zp in sorted(custom_dir.glob("*.zip")):
+            _collect_from_zip(zp)
+        for folder in (custom_dir, custom_dir / "scenes"):
+            if folder.exists():
+                for p in sorted(folder.iterdir()):
+                    if p.is_file() and p.suffix.lower() in valid_ext and p.stat().st_size > 2000:
+                        candidates.append(p)
+
+    if not candidates:
+        return 0
+
+    assigned: dict[int, Path] = {}
+    used_files: set[int] = set()
+
+    # Pass 1: Explicit numeric scene index (supports 0-based 000.. or 1-based 001..N)
+    parsed_idx = [(fi, p, _extract_leading_index(p.stem)) for fi, p in enumerate(candidates)]
+    nums_found = [n for _, _, n in parsed_idx if n is not None]
+    one_based = bool(nums_found and 0 not in nums_found and min(nums_found) >= 1 and max(nums_found) <= len(shots))
+    for fi, p, num in parsed_idx:
+        if num is None:
+            continue
+        sid = (num - 1) if one_based else num
+        if 0 <= sid < len(shots) and sid not in assigned:
+            assigned[sid] = p
+            used_files.add(fi)
+
+    # Pass 2: Semantic keyword overlap (ideal for Google Flow descriptive filenames)
+    rem_files = [(fi, p, _slug_tokens(p.stem)) for fi, p in enumerate(candidates) if fi not in used_files]
+    rem_shots = [sh["id"] for sh in shots if sh["id"] not in assigned]
+    if rem_files and rem_shots:
+        shot_tok = {
+            sid: _slug_tokens(shots[sid].get("prompt", "") + " " + shots[sid].get("text", ""))
+            for sid in rem_shots
+        }
+        scored: list[tuple[int, int, int, Path]] = []
+        for fi, p, ftok in rem_files:
+            if not ftok:
+                continue
+            for sid in rem_shots:
+                st = shot_tok[sid]
+                exact = len(ftok & st)
+                pref = sum(1 for t in (ftok - st) if len(t) >= 4 and any(s.startswith(t) or t.startswith(s) for s in st if len(s) >= 4))
+                score = exact * 2 + pref
+                if score > 0:
+                    scored.append((score, -sid, fi, p))
+        scored.sort(key=lambda x: (-x[0], x[2]))
+        for hits, neg_sid, fi, p in scored:
+            sid = -neg_sid
+            if fi in used_files or sid in assigned:
+                continue
+            assigned[sid] = p
+            used_files.add(fi)
+
+    # Pass 3: Deterministic sorted order for any leftover images/shots
+    leftover_files = [p for fi, p in enumerate(candidates) if fi not in used_files]
+    leftover_shots = [sh["id"] for sh in shots if sh["id"] not in assigned]
+    for sid, p in zip(leftover_shots, leftover_files):
+        assigned[sid] = p
+
+    copied = 0
+    for sid, src in sorted(assigned.items()):
+        ext = src.suffix.lower() or ".jpg"
+        dst = art_dir / f"scene_{sid:03d}{ext}"
+        shutil.copy2(src, dst)
+        shots[sid]["art_file"] = dst.name
+        copied += 1
+
+    print(f"[art-custom] Mapped {copied}/{len(shots)} custom scenes from {len(candidates)} uploaded image(s).")
+    return copied
+
+
+def write_prompts_txt(shots: list[dict], title: str, out_txt: Path) -> None:
+    """Export numbered Google Flow ready-to-copy 16:9 image prompts covering every 5s beat."""
+    out_txt.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        f"TITLE: {title}",
+        f"TOTAL SCENES: {len(shots)} (~{shots[-1]['end']:.1f}s)" if shots else "TOTAL SCENES: 0",
+        "",
+        "HOW TO USE WITH GOOGLE FLOW (flow.google.com):",
+        "1. Open Google Flow -> New Project -> switch to Image mode -> 16:9 Landscape.",
+        "2. Copy-paste each prompt below (Scene 000, Scene 001, ...).",
+        "3. Download images (keep filenames or name 000.jpg, 001.jpg...), zip them into scenes.zip,",
+        "   upload into inputs/ (via upload_my_video_files.bat or GitHub) and run Step 2!",
+        "=" * 72,
+        "",
+    ]
+    for sh in shots:
+        sid = sh["id"]
+        lines.append(f"### Scene {sid:03d} [{sh['start']:.2f}s - {sh['end']:.2f}s] (filename: scene_{sid:03d})")
+        if sh.get("text"):
+            lines.append(f"Voiceover: \"{sh['text']}\"")
+        if sh.get("hero"):
+            lines.append(f"Auto Overlay Badge: {sh.get('tag', 'KEY STAT')} | {sh['hero']}")
+        lines.append(sh["prompt"])
+        lines.append("")
+    out_txt.write_text("\n".join(lines), encoding="utf-8")
+    print(f"[prompts] Exported {len(shots)} ready-to-copy Google Flow prompts -> {out_txt}")
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--work-dir", required=True)
     ap.add_argument("--pace", type=float, default=5.0)
     ap.add_argument("--theme", choices=["casual_stickman", "dark_editorial"], default="casual_stickman")
     ap.add_argument("--max-art", type=int, default=300)
+    ap.add_argument("--custom-scenes-dir", default="")
+    ap.add_argument("--scenes-url", default="")
+    ap.add_argument("--prompts-txt", default="")
     ap.add_argument("--skip-art", action="store_true")
     args = ap.parse_args()
 
@@ -437,9 +626,23 @@ def main() -> None:
             "trans": ("slide_left", "zoom_in", "wipe_up", "cut")[i % 4],
         })
 
+    if args.prompts_txt:
+        write_prompts_txt(shots, title, Path(args.prompts_txt))
+
     art_dir = wdir / "shots_art"
-    if not args.skip_art and api_key:
+    custom_dir = Path(args.custom_scenes_dir) if args.custom_scenes_dir else None
+    custom_ok = ingest_custom_scenes(shots, art_dir, custom_dir, args.scenes_url)
+
+    missing_custom = sum(1 for sh in shots if not sh.get("art_file"))
+    if missing_custom > 0 and not args.skip_art and api_key and custom_ok < len(shots):
         generate_all_gemini_art(shots, art_dir, api_key, max_art_images=args.max_art)
+
+    # Ensure every shot gets an image without empty frames if partial custom pack was uploaded
+    done_files = [sh["art_file"] for sh in shots if sh.get("art_file")]
+    if done_files and any(not sh.get("art_file") for sh in shots):
+        for sh in shots:
+            if not sh.get("art_file"):
+                sh["art_file"] = done_files[sh["id"] % len(done_files)]
 
     (wdir / "shots.json").write_text(json.dumps(shots, indent=2), encoding="utf-8")
     print(f"[shots] Planned {len(shots)} 5s unique dialogue shots (~{total_dur/max(1,len(shots)):.2f}s avg) -> {wdir / 'shots.json'}")

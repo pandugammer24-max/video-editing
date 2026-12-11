@@ -1,13 +1,14 @@
-# Upload Your Script & Voiceover Here
+# Upload Your Script, Voiceover & Google Flow Images Here
 
-Is folder (`inputs/`) mein apni files upload karein (GitHub website par **Add file -> Upload files** se ya drag-and-drop se):
+Is folder (`inputs/`) mein apni files upload karein (`upload_my_video_files.bat` double-click kar ke, ya GitHub website par **Add file -> Upload files** se):
 
-1. **Script (.txt):** Koi bhi `.txt` file upload karein (jaise `script.txt`) — **Note:** `README.md` ignore hota hai, sirf `.txt` file uthayi jati hai.
+1. **Script (.txt):** Koi bhi `.txt` file upload karein (jaise `script.txt`).
 2. **Voiceover Audio:** Apni `.mp3`, `.wav`, ya `.m4a` audio file upload karein (jaise `voiceover.mp3`).
-   - *Agar file 25 MB se badi ho:* Google Drive par **Anyone with the link** karke link ko Workflow ke `voice_url` mein paste kar dein!
+3. **Google Flow Images ZIP (.zip):** Apni `.zip` file(s) upload karein (jaise `scenes.zip` ya `scenes_01.zip`, `scenes_02.zip`)!
+   - *Note:* GitHub website 1 file par **25 MB** limit lagati hai (lekin `upload_my_video_files.bat` **95 MB** tak ek zip seedha upload kar sakta hai!).
+   - Agar aapki zip **25 MB / 95 MB se badi** ho, to Google Drive par **Anyone with the link** karke link Workflow ke `scenes_url` box mein paste kar dein!
 
-Phir GitHub -> **Actions** -> **Step 2 - Title + Script + Voiceover Se 2D Video Banayein** -> **Run workflow** chalayein:
-- `title`: Apna video title likhein
-- `script_mode`: `upload_inputs_txt` (ya `download_script_url` agar Drive link dein)
-- `voice_mode`: `uploaded_in_inputs` (ya `download_from_url` agar Drive link dein)
-- `cut_pace_seconds`: `3.5` (har 3.5 second mein naya 2D visual/chart cut aayega)
+### 2-Step Workflow (Google Flow Method):
+1. Pehle **Step 1b - Google Flow Prompts Nikaalein (.txt)** chalayein -> `google-flow-prompts` artifact download karein (is mein har 5 second ke saare ready prompts honge).
+2. Un prompts se Google Flow par images banayein -> `.zip` mein save kar ke `inputs/` mein upload karein.
+3. Phir **Step 2 - Title + Script + Voiceover Se 2D Video Banayein** chalayein (`style_theme: casual_stickman`, `cut_pace_seconds: 5.0`)!

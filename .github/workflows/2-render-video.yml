@@ -38,6 +38,11 @@ on:
         required: false
         default: ""
         type: string
+      scenes_url:
+        description: "Optional: Google Drive / direct .zip link of Google Flow images (if >25 MB)"
+        required: false
+        default: ""
+        type: string
       cut_pace_seconds:
         description: "Visual Change Speed (har kitne seconds mein visual change ho — 5.0 recommended)"
         required: true
@@ -127,7 +132,7 @@ jobs:
             work/audio
             work/storyboard.json
             work/script.txt
-          key: vo-v2-${{ hashFiles('inputs/**') }}-${{ inputs.title }}-${{ inputs.script_mode }}-${{ inputs.script_url }}-${{ inputs.voice_mode }}-${{ inputs.voice_url }}-${{ inputs.target_minutes }}-${{ inputs.gemini_voice }}-${{ inputs.ai_voice }}-${{ inputs.trim_long_pauses }}
+          key: vo-v2-${{ hashFiles('inputs/*.txt', 'inputs/*.mp3', 'inputs/*.wav', 'inputs/*.m4a', 'inputs/*.aac', 'inputs/*.flac', 'inputs/*.ogg') }}-${{ inputs.title }}-${{ inputs.script_mode }}-${{ inputs.script_url }}-${{ inputs.voice_mode }}-${{ inputs.voice_url }}-${{ inputs.target_minutes }}-${{ inputs.gemini_voice }}-${{ inputs.ai_voice }}-${{ inputs.trim_long_pauses }}
 
       - name: Install Python dependencies (only if cache miss)
         if: steps.vo_cache.outputs.cache-hit != 'true'
@@ -254,7 +259,7 @@ jobs:
             curl -sSL "https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js" -o assets/vendor/gsap.min.js
           fi
 
-      - name: Plan 5s Dialogue Shots & Generate 1 Unique Gemini Image per Shot
+      - name: Plan 5s Dialogue Shots & Load Custom / Gemini Scenes
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -262,6 +267,9 @@ jobs:
             --work-dir work \
             --pace "${{ inputs.cut_pace_seconds }}" \
             --theme "${{ inputs.style_theme }}" \
+            --custom-scenes-dir inputs \
+            --scenes-url "${{ inputs.scenes_url }}" \
+            --prompts-txt "work/Google_Flow_Prompts_Ready.txt" \
             --max-art 300
 
       - name: Build Rapid-Cut 2D Chapters, Captions & Carved Audio
