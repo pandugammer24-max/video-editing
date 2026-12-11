@@ -45,9 +45,9 @@ Return valid JSON ONLY:
   "hashtags": ["#Finance", "#BusinessEconomics", "#CaseStudy", "#Entrepreneurship", "#MoneyMechanics"],
   "tags": ["15 to 20 high-search comma-ready YouTube tags specific to this business topic"],
   "thumbnail_ideas": [
-    {{"idea": "Thumb Concept 1", "visual": "Exact person expression + object + background", "text_overlay": "2-4 bold words"}},
-    {{"idea": "Thumb Concept 2", "visual": "...", "text_overlay": "..."}},
-    {{"idea": "Thumb Concept 3", "visual": "...", "text_overlay": "..."}}
+    {{"idea": "MagnatesMedia Concept 1 (0 Words)", "visual": "Full @MagnatesMedia HDR portrait + glowing eyes + iconic topic prop + overflowing stacks of green dollar bills + fiery flames", "text_overlay": "NONE (0 words — pure visual shock)"}},
+    {{"idea": "MagnatesMedia Concept 2 (1 Word Red Stamp)", "visual": "Conspiracy corkboard + red string + stressed owner holding cash/invoices", "text_overlay": "1 bold white-on-red stamp word e.g. BROKE / TRAP"}},
+    {{"idea": "MagnatesMedia Concept 3 (Jagged Split)", "visual": "50/50 electric cyan vs crimson split with red ! warning icon and cash foreground", "text_overlay": "Red ! icon + brand/prop only"}}
   ]
 }}"""
         try:
