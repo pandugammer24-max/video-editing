@@ -39,10 +39,18 @@ on:
         default: ""
         type: string
       cut_pace_seconds:
-        description: "Visual Change Speed (har kitne seconds mein visual change ho — 3.0 ya 3.5 best)"
+        description: "Visual Change Speed (har kitne seconds mein visual change ho — 2.5 ya 3.5 best)"
         required: true
-        default: "3.5"
+        default: "3.0"
         type: string
+      style_theme:
+        description: "Visual Style Theme (Casual Finance Stickman ya Dark Editorial)"
+        required: true
+        default: "casual_stickman"
+        type: choice
+        options:
+          - "casual_stickman"
+          - "dark_editorial"
       resolution:
         description: "Output Resolution (30 FPS)"
         required: true
@@ -260,7 +268,8 @@ jobs:
           python tools/auto_doc/03_build_project.py \
             --work-dir work \
             --root . \
-            --resolution "${{ inputs.resolution }}"
+            --resolution "${{ inputs.resolution }}" \
+            --theme "${{ inputs.style_theme }}"
 
       - name: Render 3 High-CTR YouTube Thumbnails (1280x720)
         env:

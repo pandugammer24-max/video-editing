@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 
 from svg_scenes import animate_svg_scene_js, render_svg_scene
+from stickman_scenes import build_stickman_chapter_html
 
 
 ACCENT_COL = {
@@ -596,6 +597,7 @@ def main() -> None:
     ap.add_argument("--work-dir", required=True)
     ap.add_argument("--root", default=".")
     ap.add_argument("--resolution", choices=["1080p", "720p"], default="1080p")
+    ap.add_argument("--theme", choices=["dark_editorial", "casual_stickman"], default="dark_editorial")
     args = ap.parse_args()
 
     wdir = Path(args.work_dir).resolve()
@@ -660,7 +662,11 @@ def main() -> None:
         ch_dur = round(max(3.5, ch_e - ch_s), 2)
         ch_shots = [s for s in all_shots if float(s["end"]) > ch_s + 0.05 and float(s["start"]) < ch_e - 0.05]
 
-        ch_html, evs, used_art = build_chapter_html(ch, ct, ch_shots, width, height, has_art_dir)
+        if args.theme == "casual_stickman":
+            ch_html, evs = build_stickman_chapter_html(ch, ct, ch_shots, width, height)
+            used_art = set()
+        else:
+            ch_html, evs, used_art = build_chapter_html(ch, ct, ch_shots, width, height, has_art_dir)
         sfx_all.extend(evs)
         groups = group_captions(words, ch_s, ch_e)
         cap_html = build_caption_html(f"cap{idx:02d}", ch_dur, groups, width, height)
@@ -686,11 +692,12 @@ def main() -> None:
 
         (part_dir / "package.json").write_text('{"name":"doc-part","private":true,"type":"module"}\n', encoding="utf-8")
         (part_dir / "hyperframes.json").write_text('{"paths":{"blocks":"compositions","assets":"assets"}}\n', encoding="utf-8")
+        bg_hex = "#FFFFFF" if args.theme == "casual_stickman" else "#0E1014"
         part_html = f"""<!doctype html>
 <html lang="en"><head><meta charset="UTF-8" />
 <link rel="stylesheet" href="assets/fonts/fonts.css" />
 <script src="assets/vendor/gsap.min.js"></script>
-<style>*{{margin:0;padding:0;}} html,body,#root{{width:{width}px;height:{height}px;overflow:hidden;background:#0E1014;}}</style>
+<style>*{{margin:0;padding:0;}} html,body,#root{{width:{width}px;height:{height}px;overflow:hidden;background:{bg_hex};}}</style>
 </head><body>
 <div id="root" data-composition-id="main" data-start="0" data-duration="{ch_dur:.2f}" data-width="{width}" data-height="{height}" data-fps="30">
   <div id="ch{idx:02d}" class="clip" data-composition-src="compositions/ch{idx:02d}.html" data-composition-id="ch{idx:02d}" data-start="0" data-duration="{ch_dur:.2f}" data-track-index="1" style="position:absolute;inset:0;z-index:1;"></div>
