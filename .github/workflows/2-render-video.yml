@@ -68,10 +68,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare:
+  prepare_audio:
     runs-on: ubuntu-latest
-    outputs:
-      parts_matrix: ${{ steps.mk_matrix.outputs.matrix }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -82,17 +80,10 @@ jobs:
           python-version: "3.11"
           cache: "pip"
 
-      - name: Setup Node.js 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
+      - name: Install FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
 
-      - name: Install system FFmpeg & Chrome deps
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg libnss3 libatk1.0-0 libatk-bridge2.0-0 libcups2 libdrm2 libxkbcommon0 libxcomposite1 libxdamage1 libxfixes3 libxrandr2 libgbm1 libasound2t64
-
-      - name: Cache TTS & Whisper models
+      - name: Cache TTS & Whisper AI models
         uses: actions/cache@v4
         with:
           path: |
@@ -100,17 +91,22 @@ jobs:
             ~/.cache/huggingface
           key: ai-models-v1
 
-      - name: Install Python dependencies
+      - name: Cache Generated Voice & Transcript (Skip TTS on Re-runs)
+        id: vo_cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            work/audio
+            work/storyboard.json
+            work/script.txt
+          key: vo-v1-${{ hashFiles('inputs/**') }}-${{ inputs.target_minutes }}-${{ inputs.voice_mode }}-${{ inputs.gemini_voice }}-${{ inputs.ai_voice }}-${{ inputs.trim_long_pauses }}
+
+      - name: Install Python dependencies (only if cache miss)
+        if: steps.vo_cache.outputs.cache-hit != 'true'
         run: pip install -q -r tools/auto_doc/requirements.txt
 
-      - name: Ensure GSAP bundle
-        run: |
-          mkdir -p assets/vendor
-          if [ ! -f assets/vendor/gsap.min.js ]; then
-            curl -sSL "https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js" -o assets/vendor/gsap.min.js
-          fi
-
-      - name: Prepare storyboard & resolve voice input
+      - name: Generate / Align Voiceover & Word Timestamps
+        if: steps.vo_cache.outputs.cache-hit != 'true'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
@@ -133,10 +129,9 @@ jobs:
           if [ "$MODE" = "uploaded_in_inputs" ]; then
             VOICE_FILE=$(find inputs -maxdepth 1 -type f \( -iname "*.mp3" -o -iname "*.wav" -o -iname "*.m4a" -o -iname "*.aac" -o -iname "*.flac" -o -iname "*.ogg" \) | head -n 1 || true)
             if [ -z "$VOICE_FILE" ]; then
-              echo "::error::inputs/ folder mein koi voice file (.mp3/.wav/.m4a) nahi mili! Upload karein ya voice_url use karein."
+              echo "::error::inputs/ folder mein koi voice file (.mp3/.wav/.m4a) nahi mili!"
               exit 1
             fi
-            echo "Found creator voice: $VOICE_FILE"
             python tools/auto_doc/02_voice_and_align.py --work-dir work --custom-voice "$VOICE_FILE" $PAUSE_FLAG
           elif [ "$MODE" = "download_from_url" ]; then
             if [ -z "${{ inputs.voice_url }}" ]; then
@@ -165,7 +160,6 @@ jobs:
               $PAUSE_FLAG
           fi
 
-          # If creator uploaded custom audio directly without Step 1 storyboard, build storyboard from transcript
           if [ ! -f work/storyboard.json ] || [ ! -f work/audio/chapters_times.json ]; then
             TITLE="${{ inputs.title }}"
             if [ -z "$TITLE" ]; then
@@ -178,6 +172,49 @@ jobs:
               --from-transcript work/audio/words_tight.json
           fi
 
+      - name: Upload Audio & Timing Checkpoint
+        uses: actions/upload-artifact@v4
+        with:
+          name: doc-audio
+          path: |
+            work/storyboard.json
+            work/script.txt
+            work/audio/voice_tight.wav
+            work/audio/words_tight.json
+            work/audio/chapters_times.json
+            work/audio/captions.srt
+          retention-days: 5
+
+  prepare_visuals:
+    needs: prepare_audio
+    runs-on: ubuntu-latest
+    outputs:
+      parts_matrix: ${{ steps.mk_matrix.outputs.matrix }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.11 & FFmpeg
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install system FFmpeg
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+
+      - name: Download Audio Checkpoint
+        uses: actions/download-artifact@v4
+        with:
+          name: doc-audio
+          path: work
+
+      - name: Ensure GSAP bundle
+        run: |
+          mkdir -p assets/vendor
+          if [ ! -f assets/vendor/gsap.min.js ]; then
+            curl -sSL "https://cdn.jsdelivr.net/npm/gsap@3.15.0/dist/gsap.min.js" -o assets/vendor/gsap.min.js
+          fi
+
       - name: Build 2D SVG Chapters, Captions & Carved Audio
         run: |
           python tools/auto_doc/03_build_project.py \
@@ -187,7 +224,9 @@ jobs:
 
       - name: Render 3 Bespoke YouTube Thumbnails (1280x720)
         run: |
-          python -m playwright install chromium
+          if ! command -v google-chrome >/dev/null 2>&1; then
+            pip install -q playwright && python -m playwright install chromium
+          fi
           python tools/auto_doc/04_build_thumbnails.py --work-dir work
 
       - name: Emit parallel chapter matrix
@@ -213,12 +252,12 @@ jobs:
           retention-days: 3
 
   render_chapter:
-    needs: prepare
+    needs: prepare_visuals
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        part: ${{ fromJson(needs.prepare.outputs.parts_matrix) }}
+        part: ${{ fromJson(needs.prepare_visuals.outputs.parts_matrix) }}
     steps:
       - name: Setup Node.js 22
         uses: actions/setup-node@v4
@@ -251,7 +290,7 @@ jobs:
           retention-days: 2
 
   assemble:
-    needs: [prepare, render_chapter]
+    needs: [prepare_visuals, render_chapter]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
