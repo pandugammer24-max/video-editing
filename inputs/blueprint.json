@@ -1,0 +1,76 @@
+{
+  "title": "Why 78% of Restaurants Fail in Year One",
+  "protagonist_name": "Marcus",
+  "ownership_role": "Independent Fast-Casual Bistro Owner",
+  "central_mystery": "A packed dining room grossing sixty thousand dollars per month leaves the owner with negative net cash flow after debt service.",
+  "thumbnail": {
+    "headline_eyebrow": "THE RESTAURANT TRAP",
+    "illusion_value": "$60,000/MO",
+    "illusion_unit": "GROSS SALES",
+    "real_value": "-$980/MO",
+    "real_unit": "NET CASHFLOW",
+    "wendover_question": "WHERE DOES THE MONEY GO?"
+  },
+  "unit_model": {
+    "headline_metric": "Gross Revenue vs Debt-Adjusted Net Cash Flow",
+    "gross_revenue": "$60,000 per month from 1,714 tickets at a $35 average order value",
+    "key_costs_summary": "Food COGS $19,200 (32%), Labor $21,000 (35%), Rent & Overhead $10,800 (18%), Delivery & Spoilage Leakage $6,000 (10%), Loan Servicing $3,980",
+    "net_reality": "-$980 monthly net cash drain (-1.6% net margin)"
+  },
+  "chapters": [
+    {
+      "index": 1,
+      "title": "The Sixty Thousand Dollar Illusion",
+      "target_words": 276,
+      "scenario_status": "HYPOTHETICAL",
+      "mood": "DREAM",
+      "svg_preset": "cashflow_storefront",
+      "beat_focus": "Marcus opens a bistro with $60,000 monthly gross top-line revenue based on 1,714 tickets averaging $35 each."
+    },
+    {
+      "index": 2,
+      "title": "Prime Costs: Food and Labor Traps",
+      "target_words": 276,
+      "scenario_status": "HYPOTHETICAL",
+      "mood": "BILL",
+      "svg_preset": "topdown_invoices",
+      "beat_focus": "Dissecting 32% food cost ($19,200) and 35% fully loaded labor cost ($21,000), consuming 67% of gross revenue before rent."
+    },
+    {
+      "index": 3,
+      "title": "Fixed Overhead and Friction Leakage",
+      "target_words": 276,
+      "scenario_status": "HYPOTHETICAL",
+      "mood": "BILL",
+      "svg_preset": "desk_audit",
+      "beat_focus": "Analyzing $10,800 monthly occupancy overhead (18%) and $6,000 in delivery fees, POS subscriptions, merchant processing, and food spoilage (10%)."
+    },
+    {
+      "index": 4,
+      "title": "The Debt Service Cliff",
+      "target_words": 276,
+      "scenario_status": "HYPOTHETICAL",
+      "mood": "BRUTAL TRUTH",
+      "svg_preset": "midnight_office",
+      "beat_focus": "Applying the $3,980 monthly loan payment on a $250,000 initial buildout, driving operating profits from +$3,000 to a net loss of -$980."
+    },
+    {
+      "index": 5,
+      "title": "Industry Data and Macro Benchmarks",
+      "target_words": 276,
+      "scenario_status": "DOCUMENTED CASE",
+      "mood": "BRUTAL TRUTH",
+      "svg_preset": "institutional_firms",
+      "beat_focus": "Comparing Marcus's financial breakdown against historical restaurant industry data showing median net margins floating between 3% and 5%."
+    },
+    {
+      "index": 6,
+      "title": "Engineering the Unit Fix",
+      "target_words": 276,
+      "scenario_status": "GENERAL INDUSTRY EXPLANATION",
+      "mood": "SOBER PORTRAIT",
+      "svg_preset": "sober_portrait",
+      "beat_focus": "Adjusting prime costs down to 58%, trimming delivery channel fees, and restructuring initial capital layout to achieve sustainable survival."
+    }
+  ]
+}
