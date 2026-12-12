@@ -61,6 +61,10 @@ def build_caption_html(cap_id: str, ch_dur: float, groups: list[dict], width: in
         spans_html.append(f'<div id="{line_id}" class="cap-line">{" ".join(row)}</div>')
         start_t = g["t0"]
         end_t = max(start_t + 0.18, g["t1"])
+        if gi + 1 < len(groups):
+            next_t0 = groups[gi + 1]["t0"]
+            if next_t0 > start_t + 0.04:
+                end_t = min(end_t, round(next_t0 - 0.01, 3))
         js_events.append(f'tl.set("#{line_id}", {{ opacity: 1 }}, {start_t:.3f});')
         prev_wid = None
         for wi, w in enumerate(g["words"]):

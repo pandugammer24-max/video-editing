@@ -244,8 +244,8 @@ def build_stickman_chapter_html(
         tag = _html.escape(str(sh.get("tag", ""))[:18])
         accent = sh.get("accent", "green")
         is_red = accent == "red"
-        hi_col = "#FCA5A5" if is_red else "#FDE047"
-        box_col = "#DC2626" if is_red else "#16A34A"
+        hi_col = "#FEE2E2" if is_red else "#FDE047"
+        box_col = "#991B1B" if is_red else "#14532D"
         art_file = str(sh.get("art_file", "")) if has_art_dir else ""
 
         if prev_sid:
@@ -263,7 +263,8 @@ def build_stickman_chapter_html(
                 f'tl.fromTo("#{sid}-img", {{ scale: 1.04, y: {int(-10*scale)} }}, {{ scale: 1.11, y: {int(10*scale)}, duration: {sd:.3f}, ease: "none" }}, {s0:.3f});',
                 f'tl.fromTo("#{sid}-img", {{ scale: 1.02, x: {int(-14*scale)} }}, {{ scale: 1.08, x: {int(14*scale)}, duration: {sd:.3f}, ease: "none" }}, {s0:.3f});',
             ]
-            anim_js.append(f'tl.fromTo("#{sid}", {{ opacity: 0.2, x: {int((38 if si%2==0 else -38)*scale)} }}, {{ opacity: 1, x: 0, duration: 0.22, ease: "power2.out" }}, {s0:.3f});')
+            if si > 0:
+                anim_js.append(f'tl.fromTo("#{sid}", {{ opacity: 0.2, x: {int((38 if si%2==0 else -38)*scale)} }}, {{ opacity: 1, x: 0, duration: 0.22, ease: "power2.out" }}, {s0:.3f});')
             anim_js.append(moves[si % len(moves)])
             badge_html = ""
             if hero:
