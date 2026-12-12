@@ -28,14 +28,14 @@ GEN_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:gener
 PREDICT_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:predict?key={key}"
 
 DARK_STYLE_PREFIX = (
-    "Clean polished 2D editorial cartoon illustration, Money Mechanics documentary style, "
+    "Clean polished 2D editorial cartoon illustration, business documentary style, "
     "thick clean black ink outlines, muted moody dark charcoal and slate tones with emerald green and warm amber accents, "
     "simple minimal cartoon facial features, distinct varied camera composition and environment, "
     "strictly NO anime, NO text, NO words, NO numbers, NO letters, NO watermark, widescreen 16:9: "
 )
 
 STICKMAN_STYLE_PREFIX = (
-    "Casual Finance (@CasuallyFinance) minimalist 2D hand-drawn stickman cartoon on pure solid bright white #FFFFFF background, "
+    "Minimalist 2D hand-drawn stickman cartoon on pure solid bright white #FFFFFF background, "
     "bold clean black ink outlines, round warm peach head stickman character with spiky black hair and expressive dot eyes, "
     "flat solid emerald green money and bold red/yellow props, varied camera angles and distinct scene action, "
     "strictly NO gradients, NO dark background, NO text clutter, NO letters, NO watermark, widescreen 16:9: "
@@ -188,9 +188,9 @@ def enrich_shots_with_gemini(shots: list[dict], title: str, theme: str, api_key:
     enriched: dict[int, dict] = {}
     batch_sz = 40
     style_hint = (
-        "Casual Finance 2D hand-drawn stickman scene on pure white #FFFFFF background (peach round-head spiky-hair stickman interacting with literal props, objects, charts, or people from the dialogue)"
+        "Minimalist 2D hand-drawn stickman scene on pure white #FFFFFF background (peach round-head spiky-hair stickman interacting with literal props, objects, charts, or people from the dialogue, without mentioning any channel names)"
         if theme == "casual_stickman"
-        else "Money Mechanics 2D editorial cartoon scene (45yo dark-navy-blazer owner, realistic business settings, machinery, contracts, close-up POV hands, varied wide/medium/close camera angles)"
+        else "2D editorial cartoon documentary scene (45yo dark-navy-blazer owner, realistic business settings, machinery, contracts, close-up POV hands, varied wide/medium/close camera angles, without mentioning any channel names)"
     )
 
     def _run_batch(s: int) -> list[dict]:
@@ -573,12 +573,9 @@ def write_prompts_txt(shots: list[dict], title: str, out_txt: Path) -> None:
     ]
     for sh in shots:
         sid = sh["id"]
-        lines.append(f"### Scene {sid:03d} [{sh['start']:.2f}s - {sh['end']:.2f}s] (filename: scene_{sid:03d})")
-        if sh.get("text"):
-            lines.append(f"Voiceover: \"{sh['text']}\"")
-        if sh.get("hero"):
-            lines.append(f"Auto Overlay Badge: {sh.get('tag', 'KEY STAT')} | {sh['hero']}")
-        lines.append(sh["prompt"])
+        clean_p = re.sub(r"(?:Casual Finance\s*(?:\(@?CasuallyFinance\))?|Money Mechanics)\s*", "", sh["prompt"], flags=re.IGNORECASE).strip()
+        lines.append(f"### Scene {sid:03d}")
+        lines.append(clean_p)
         lines.append("")
     out_txt.write_text("\n".join(lines), encoding="utf-8")
     print(f"[prompts] Exported {len(shots)} ready-to-copy Google Flow prompts -> {out_txt}")
